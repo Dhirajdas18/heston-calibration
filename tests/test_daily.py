@@ -59,3 +59,14 @@ def test_select_drops_far_wings():
     far = q[q["T"] == q["T"].min()].head(1).assign(K=50.0, k=np.log(0.5), iv=0.9)
     out = select(pd.concat([q, far], ignore_index=True))
     assert out["k"].min() > np.log(0.5)
+
+
+def test_scores_use_the_same_quotes_for_heston_and_svi():
+    from hc.daily import _score
+
+    q = _day(noise=0.001)
+    short = q["T"] == q["T"].min()
+    q = pd.concat([q[~short], q[short].iloc[2:10]], ignore_index=True)  # one expiry with 8 quotes
+    out = _score(select(q), None)
+    assert out["wings_n"] == 3 * 4  # the 8-quote expiry leaves 4 to train SVI: scored for neither
+    assert out["between_n"] > 0 and out["wings_dropped"] == 0

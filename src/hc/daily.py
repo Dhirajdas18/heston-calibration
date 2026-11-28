@@ -64,15 +64,23 @@ def _svi_errors(train: pd.DataFrame, held: pd.DataFrame) -> np.ndarray:
     return np.abs(out - held["iv"].to_numpy())
 
 
-def _score(q: pd.DataFrame, fixed: dict | None, svi: bool) -> dict:
+def _score(q: pd.DataFrame, fixed: dict | None) -> dict:
+    """Hold-out misses of Heston (κ, θ held if `fixed`) and SVI on the same held quotes: expiries
+    with fewer than 6 training quotes are left out for both, and a quote counts only where both
+    give a finite implied vol; `<scheme>_dropped` counts the quotes left out that way."""
     out = {}
     for sc in SCHEMES:
         m = held_mask(q, sc).to_numpy()
         train, held = q[~m], q[m]
+        n_train = held["T"].map(train.groupby("T").size()).fillna(0)
+        held = held[n_train >= 6]
         f = calibrate(train, fixed=fixed)
-        out[f"{sc}_heston"] = float(np.nanmean(np.abs(model_iv(held, f) - held["iv"].to_numpy())))
-        if svi:
-            out[f"{sc}_svi"] = float(np.nanmean(_svi_errors(train, held)))
+        eh = np.abs(model_iv(held, f) - held["iv"].to_numpy())
+        es = _svi_errors(train, held)
+        ok = np.isfinite(eh) & np.isfinite(es)
+        out[f"{sc}_heston"] = float(eh[ok].mean()) if ok.any() else np.nan
+        out[f"{sc}_svi"] = float(es[ok].mean()) if ok.any() else np.nan
+        out[f"{sc}_n"], out[f"{sc}_dropped"] = int(ok.sum()), int((~ok).sum())
     return out
 
 
@@ -84,7 +92,7 @@ def free_day(args) -> dict | None:
         return None
     f = calibrate(q)
     return {"date": pd.Timestamp(date), "n": len(q), "expiries": q["T"].nunique(),
-            **{n: f[n] for n in NAMES}, "rmse": f["rmse"], "ok": f["ok"], **_score(q, None, True)}
+            **{n: f[n] for n in NAMES}, "rmse": f["rmse"], "ok": f["ok"], **_score(q, None)}
 
 
 def stab_day(args) -> dict | None:
@@ -95,7 +103,7 @@ def stab_day(args) -> dict | None:
         return None
     f = calibrate(q, fixed=kt)
     return {"date": pd.Timestamp(date), **{n: f[n] for n in NAMES}, "rmse": f["rmse"],
-            **_score(q, kt, False)}
+            **_score(q, kt)}
 
 
 def month_kt(fits: pd.DataFrame) -> pd.DataFrame:

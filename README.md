@@ -71,15 +71,17 @@ Heston is fitted to every NIFTY trading day of 2015-2019 two ways. The free fit 
 day. The stabilised fit holds κ and θ for a month at the median of the free fits over the 21 trading days
 up to the previous month-end, and fits v0, ξ and ρ daily. Quotes are the nearest 4 expiries 7 to 182 days
 out (at least 8 quotes each), within 3 standard deviations of the forward (|ln(K/F)| ≤ 3 × at-the-money vol
-× √T): further out, thin short-dated wings dominated the fit. Both fits, and SVI fitted separately to each
+× √T), a limit chosen while building on 2015-2019 trial days. Both fits, and SVI fitted separately to each
 expiry, are judged on the implied-volatility-surface work's two hold-out tests ("between": every third strike
-inside the range; "wings": the two lowest and two highest strikes), on the same hidden quotes. January 2015
+inside the range; "wings": the two lowest and two highest strikes), on the same hidden quotes (an expiry
+left with fewer than 6 quotes to fit is left out for every method; 1 of 15,436 wings quotes had no finite
+value and was dropped). January 2015
 has no stabilised values and is left out. The rule for choosing between free and stabilised was fixed before
 this run: the better 21-day volatility forecast in finding 4 decides.
 
 - **The free fit misses less.** On hidden quotes: 0.51 vol points against 0.76 for the stabilised fit between
-  strikes (paired t −9.25), and 1.16 against 1.37 on the wings (t −8.02), over 1,202 days.
-- **SVI misses least.** 0.24 between and 0.84 on the wings (free Heston against SVI: t 14.06 and 13.26).
+  strikes (paired t −9.25), and 1.17 against 1.36 on the wings (t −8.21), over 1,202 days.
+- **SVI misses least.** 0.24 between and 0.84 on the wings (free Heston against SVI: t 14.06 and 12.46).
   SVI uses five numbers for each expiry; Heston uses five for the whole day.
 - **Holding κ and θ doesn't steady what matters.** The variance expected over the next 21 days moves 6.7% a
   day (median) in the free fit and 6.8% in the stabilised one; v0 moves 10.7% and 11.2% a day.
@@ -129,8 +131,8 @@ target.
   drawdown forecast 3.2% worse (t 1.22, p 0.221), over 916 days.
 - **Heston's expected variance is VIX again.** Its correlation with log VIX² is 0.98. ρ correlates −0.55
   with the skew and ξ 0.47 with log VIX².
-- **v0 − θ is sometimes noise.** On 20 days θ sat at its bound of 1 or κ fell below 0.1, the κ–θ trade-off
-  of finding 2, and v0 − θ reached −0.99.
+- **v0 − θ is sometimes extreme.** On 20 days θ sat at its bound of 1 or κ fell below 0.1, and v0 − θ
+  reached −0.99.
 
 ### 6. Checked once on later years: no gain in 2020-2022, clearly worse in 2023-2025
 
@@ -149,7 +151,8 @@ nothing. Earlier work in this series has looked at NIFTY over 2023-2025, though 
   with monthly refits still +8.7% and +9.3%.
 - **The other results hold.** Scaled 21-day forecasts: Heston free −63.5% against implied −66.4% in
   2023-2025 (t 1.03). Hold-out misses stay in the order SVI, free, stabilised in both windows (wings 0.71,
-  1.16, 1.26 vol points in 2023-2025), and κ sits at its cap on 76% and 87% of days.
+  1.16, 1.26 vol points in 2023-2025, scored before the review fix noted in finding 7), and κ sits at its
+  cap on 76% and 87% of days.
 
 ### 7. What to use: SVI for the smile, implied vol for forecasts, and no Heston signals
 
@@ -159,7 +162,9 @@ The saved results of findings 3 to 6, side by side (`hc report verdict` reads th
 2015-2019 forecasts are scaled with past windows only; the later periods use the 2015-2019 scale, frozen.
 
 - **For the smile, SVI.** Its miss on held-out end strikes is 0.84, 1.41 and 0.71 vol points in the three
-  periods, against 1.16, 2.09 and 1.16 for free Heston and 1.37, 2.43 and 1.26 for stabilised Heston.
+  periods, against 1.17, 2.09 and 1.16 for free Heston and 1.36, 2.43 and 1.26 for stabilised Heston.
+  (The later periods' hold-out misses were computed by the once-only check before a review made SVI and
+  Heston use exactly the same quotes; in 2015-2019 that change moved the wings misses by 0.01.)
 - **For a volatility forecast, at-the-money implied (or India VIX), scaled.** 21-day loss against the 20-day
   variance: −35.7%, +8.9% and −66.4%, with Heston at −34.4%, +7.3% and −63.5%; the gap is never
   significant (Heston against implied t 1.03, −0.85, 1.03), and implied needs no calibration.

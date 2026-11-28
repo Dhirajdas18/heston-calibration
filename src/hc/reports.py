@@ -267,6 +267,9 @@ def report_daily(out_dir: Path) -> dict:
                    "dm_free_vs_stab": dm(f[f"{sc}_heston"] - f[f"s_{sc}_heston"]),
                    "dm_free_vs_svi": dm(f[f"{sc}_heston"] - f[f"{sc}_svi"])}
     res["stability"] = {"free": stability(f), "stab": stability(f, "s_")}
+    res["dropped"] = {sc: [int(f[f"{sc}_dropped"].sum()), int((f[f"{sc}_n"]
+                                                             + f[f"{sc}_dropped"]).sum())]
+                      for sc in ("between", "wings")}
     out = {"days scored (all three fits, both hold-outs)": f"{res['days']} ({res['first']} to "
            f"{res['last']}); median {res['quotes_median']:.0f} quotes, "
            f"{res['expiries_median']:.0f} expiries",
@@ -284,6 +287,8 @@ def report_daily(out_dir: Path) -> dict:
         out[f"median daily change ({k}): v0 / κ / θ / ξ (%), ρ, 21-day variance (%)"] = (
             " / ".join(f"{100 * st[n]:.1f}" for n in POS)
             + f", {st['rho']:.3f}, {100 * st['var21']:.1f}")
+    out["held quotes left out (no finite value from Heston or SVI): between, wings"] = ", ".join(
+        f"{v[0]:,} of {v[1]:,}" for v in res["dropped"].values())
     out["share of days at the κ cap of 20: free / stabilised"] = (
         f"{100 * res['kappa_at_cap']:.0f}% / {100 * res['stab_kappa_at_cap']:.0f}%")
     out["free fit, 10/50/90%: v0, κ, θ, ξ, ρ"] = "; ".join(
@@ -559,8 +564,10 @@ def report_check(out_dir: Path) -> dict:
             f"{100 * r['kappa_at_cap']:.0f}% ({len(fw):,} days)")
         res["windows"][w] = r
     both = {y: all(res["windows"][w][y]["better"] for w in WINDOWS) for y in TARGETS}
+    # the same target must pass in 2015-2019 and in both windows
+    same = {y: frozen["targets"][y]["pass"] and both[y] for y in TARGETS}
     res["rule_2a"] = {"pick_2015_2019": frozen["pass"], "both_windows": both,
-                      "pass": bool(frozen["pass"] and any(both.values()))}
+                      "pass": bool(any(same.values()))}
     out["rule 2a overall (2015-2019 and both windows)"] = (
         "pass" if res["rule_2a"]["pass"] else
         f"fail (2015-2019 {'pass' if frozen['pass'] else 'fail'}; better in both windows: "
