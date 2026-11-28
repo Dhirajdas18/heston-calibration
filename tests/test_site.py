@@ -29,6 +29,8 @@ def test_site_builds():
     assert "Which numbers can be pinned down" in html and "Daily NIFTY fits" in html
     assert "Forecasting NIFTY’s volatility" in html and "add warning signs" in html
     assert "Later years, checked once" in html and "What to use" in html
+    for c in ("c-recovery", "c-daily", "c-forecast", "c-signals", "c-checks"):
+        assert f'id="{c}"' in html and f'Plotly.react("{c}"' in html
     assert not re.search(r"\$[a-z_]+\b", html.split("<script")[0])
     assert "$nodes" not in html and ("quant" + "-lab") not in html.lower()
 

@@ -16,6 +16,7 @@ ICON = (
     "%3C/svg%3E"
 )
 HERE = Path(__file__).parent
+CHARTS = (HERE / "charts.js").read_text(encoding="utf-8")
 LAB = (HERE / "lab.html").read_text(encoding="utf-8")
 PAGE = Template((HERE / "page.html").read_text(encoding="utf-8"))
 REPO = "https://github.com/Dhirajdas18/heston-calibration"
@@ -30,7 +31,37 @@ def lab_section(d: dict) -> str:
         lab = lab.replace(k, v)
     return (lab + recovery_table(d["synthetic"]) + daily_table(d["daily"])
             + forecast_html(d["forecast"]) + features_html(d["features"])
-            + check_html(d["check"], d["features"]) + VERDICT)
+            + check_html(d["check"], d["features"]) + VERDICT + charts_js(d))
+
+
+def charts_js(d: dict) -> str:
+    """The results charts (charts.js), drawn in the browser from the saved numbers."""
+    syn, dly, fc, ft, ck = d["synthetic"], d["daily"], d["forecast"], d["features"], d["check"]
+    noise = (0.0, 0.0025, 0.005, 0.01)
+    pars = {"v0": "v0", "kappa": "κ", "theta": "θ", "xi": "ξ", "var21": "21-day variance"}
+    fits = {"free": "Heston free", "stab": "Heston stabilised", "svi": "SVI"}
+    fnames = {"heston_free_scaled": "Heston free", "heston_stab_scaled": "Heston stabilised",
+              "atm_scaled": "At-the-money implied", "garch_scaled": "GJR-GARCH", "ewma": "EWMA"}
+    hs = sorted(fc["h"], key=int)
+    periods = {"2015–2019 (choice period)": ft["targets"]}
+    periods |= {f"{w.replace('-', '–')} (checked once)": r for w, r in ck["windows"].items()}
+    data = {
+        "colors": ["--accent", "--accent-2", "--green", "--violet", "--muted"],
+        "recovery": {"noise": [100 * n for n in noise],
+                     "miss": {n: [100 * syn["table"][f"normal|{x}"][k] for x in noise]
+                              for k, n in pars.items()}},
+        "daily": {n: [100 * dly["between"][k], 100 * dly["wings"][k]] for k, n in fits.items()},
+        "forecast": {"h": [f"Next {h} days" for h in hs],
+                     "rel": {n: [100 * fc["h"][h]["rel"][c][0] for h in hs]
+                             for c, n in fnames.items()}},
+        "signals": [100 * ft["targets"][y]["change"] for y in ("y_vol", "y_dd")],
+        "checks": {"periods": list(periods),
+                   "change": {n: [100 * r[y]["change"] for r in periods.values()]
+                              for y, n in (("y_vol", "Volatility error"),
+                                           ("y_dd", "Drawdown error"))}},
+    }
+    return ('<script id="hc-charts" type="application/json">' + json.dumps(data) + "</script>\n"
+            "<script>\n" + CHARTS + "</script>")
 
 
 VERDICT = """
@@ -65,7 +96,10 @@ Heston’s numbers made the forecast worse.</p>
 <div class="table-scroll" tabindex="0" role="region" aria-label="Once-only checks">
 <table class="data"><thead><tr><th scope="col">Period</th>
 <th scope="col">Volatility error change</th><th scope="col">Drawdown error change</th></tr></thead>
-<tbody>{"".join(rows)}</tbody></table></div>"""
+<tbody>{"".join(rows)}</tbody></table></div>
+<div id="c-checks" class="sim-chart short" role="img"
+aria-label="Bar chart: change in volatility and drawdown forecast error when Heston’s numbers
+are added, 2015–2019 against the later periods checked once"></div>"""
 
 
 def features_html(r: dict) -> str:
@@ -87,7 +121,10 @@ below 0.05, on either target) {verdict} on {r['first'][:4]}–{r['last'][:4]}.</
 <div class="table-scroll" tabindex="0" role="region" aria-label="Heston feature test">
 <table class="data"><thead><tr><th scope="col">Target</th><th scope="col">Error change</th>
 <th scope="col">t</th><th scope="col">p</th></tr></thead>
-<tbody>{"".join(rows)}</tbody></table></div>"""
+<tbody>{"".join(rows)}</tbody></table></div>
+<div id="c-signals" class="sim-chart short" role="img"
+aria-label="Bar chart: change in forecast error for volatility and drawdown when Heston’s numbers
+are added, 2015–2019"></div>"""
 
 
 def forecast_html(r: dict) -> str:
@@ -111,7 +148,10 @@ had already ended. Rule fixed in advance: free and stabilised Heston were compar
 {r['winner_reason']}, so the {r['winner']} fit goes forward.</p>
 <div class="table-scroll" tabindex="0" role="region" aria-label="Forecast scores">
 <table class="data"><thead><tr><th scope="col">Forecast</th>{head}</tr></thead>
-<tbody>{rows}</tbody></table></div>"""
+<tbody>{rows}</tbody></table></div>
+<div id="c-forecast" class="sim-chart" role="img"
+aria-label="Bar chart: loss of each scaled forecast relative to the last 20 days’ variance, at 5, 21
+and 63 days"></div>"""
 
 
 def daily_table(r: dict) -> str:
@@ -135,7 +175,10 @@ and the variance expected over the next 21 days.</p>
 <thead><tr><th scope="col">Fit</th><th scope="col">Miss, between</th>
 <th scope="col">Miss, wings</th><th scope="col">Daily change in κ</th>
 <th scope="col">Daily change in 21-day variance</th></tr></thead>
-<tbody>{"".join(rows)}</tbody></table></div>"""
+<tbody>{"".join(rows)}</tbody></table></div>
+<div id="c-daily" class="sim-chart short" role="img"
+aria-label="Bar chart: average hold-out miss in vol points for Heston free, Heston stabilised and
+SVI, between strikes and at the wings"></div>"""
 
 
 def recovery_table(syn: dict) -> str:
@@ -157,7 +200,10 @@ next 21 days, which mixes v0, κ and θ, is the easiest.</p>
 <thead><tr><th scope="col">Quote noise (vol points)</th><th scope="col">v0</th>
 <th scope="col">κ</th><th scope="col">θ</th><th scope="col">ξ</th><th scope="col">ρ (abs)</th>
 <th scope="col">21-day variance</th></tr></thead>
-<tbody>{"".join(rows)}</tbody></table></div>"""
+<tbody>{"".join(rows)}</tbody></table></div>
+<div id="c-recovery" class="sim-chart" role="img"
+aria-label="Line chart: typical miss of v0, κ, θ, ξ and 21-day variance as quote noise rises from 0
+to 1 vol point"></div>"""
 
 
 def method_section(_: dict) -> str:
