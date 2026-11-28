@@ -16,6 +16,7 @@ def _html():
     d = {"pricer": json.loads(Path("docs/data/pricer.json").read_text()),
          "synthetic": json.loads(Path("docs/data/synthetic.json").read_text()),
          "daily": json.loads(Path("docs/data/daily.json").read_text()),
+         "forecast": json.loads(Path("docs/data/forecast.json").read_text()),
          "nodes": {"x": x.tolist(), "w": w.tolist()}}
     return build_html(d)
 
@@ -24,6 +25,7 @@ def test_site_builds():
     html = _html()
     assert "Heston lab" in html and "The smile Heston draws" in html
     assert "Which numbers can be pinned down" in html and "Daily NIFTY fits" in html
+    assert "Forecasting NIFTY’s volatility" in html
     assert not re.search(r"\$[a-z_]+\b", html.split("<script")[0])
     assert "$nodes" not in html and ("quant" + "-lab") not in html.lower()
 

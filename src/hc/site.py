@@ -28,7 +28,32 @@ def lab_section(d: dict) -> str:
     lab = LAB
     for k, v in fill.items():
         lab = lab.replace(k, v)
-    return lab + recovery_table(d["synthetic"]) + daily_table(d["daily"])
+    return (lab + recovery_table(d["synthetic"]) + daily_table(d["daily"])
+            + forecast_html(d["forecast"]))
+
+
+def forecast_html(r: dict) -> str:
+    """QLIKE of each scaled forecast against the 20-day variance, by horizon."""
+    names = {"heston_free_scaled": "Heston free", "heston_stab_scaled": "Heston stabilised",
+             "atm_scaled": "At-the-money implied", "garch_scaled": "GJR-GARCH", "ewma": "EWMA"}
+    hs = sorted(r["h"], key=int)
+    head = "".join(f"<th scope=\"col\">Next {h} days</th>" for h in hs)
+    rows = "".join(
+        f"<tr><th scope=\"row\">{n}</th>"
+        + "".join(f"<td>{100 * r['h'][h]['rel'][c][0]:+.1f}%</td>" for h in hs) + "</tr>"
+        for c, n in names.items())
+    return f"""
+<h3 id="forecast">Forecasting NIFTY’s volatility</h3>
+<p class="note">How to read it: each forecast of how much NIFTY will move over the next 5, 21 or
+63 trading days, scored against what happened (QLIKE loss), shown relative to simply using the last
+20 days’ variance: −30% means 30% less loss. Forecasts run high on average (at 21 days,
+at-the-money implied is {r['h']['21']['ratio']['atm']:.2f} times what happened, Heston
+{r['h']['21']['ratio']['heston_free']:.2f}), so each is scaled by its average miss over windows that
+had already ended. Rule fixed in advance: free and stabilised Heston were compared at 21 days;
+{r['winner_reason']}, so the {r['winner']} fit goes forward.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Forecast scores">
+<table class="data"><thead><tr><th scope="col">Forecast</th>{head}</tr></thead>
+<tbody>{rows}</tbody></table></div>"""
 
 
 def daily_table(r: dict) -> str:

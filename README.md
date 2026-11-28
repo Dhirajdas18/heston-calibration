@@ -16,7 +16,7 @@ move the five numbers and watch the volatility smile change.
 - [x] The NIFTY option data and a Heston pricer written from scratch, checked against Black-76 and Monte Carlo
 - [x] Calibration on made-up surfaces: which parameters can be recovered
 - [x] Daily NIFTY fits, free and stabilised, against SVI on held-out strikes
-- [ ] Volatility forecasts: Heston against at-the-money implied vol and GARCH
+- [x] Volatility forecasts: Heston against at-the-money implied vol and GARCH
 - [ ] Risk signals beyond India VIX, implied vol, skew and the volatility risk premium
 - [ ] Once-only checks on later years
 - [ ] What to use
@@ -86,11 +86,36 @@ this run: the better 21-day volatility forecast in finding 4 decides.
 - **κ is often at the cap.** The free fit puts κ at the upper limit of 20 on 42% of days, and its median
   daily change is 12.1%. Typical (median) values: v0 0.0207, θ 0.0235, ξ 1.32, ρ −0.416.
 
+### 4. As a volatility forecast, Heston matches at-the-money implied vol but doesn't beat it
+
+<a href="docs/img/forecast.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/forecast.png"><img src="docs/img/forecast.gif" alt="Bars of forecast loss relative to the last 20 days' variance for the next 5, 21 and 63 trading days: scaled Heston and scaled at-the-money implied about 22 to 36% lower, GJR-GARCH and EWMA less" width="720"></picture></a>
+
+From each NIFTY close of 2015-2019, the variance of the next 5, 21 and 63 trading days is forecast, all as
+total variance over the window. Heston's forecast is the average variance its fitted numbers expect over the
+window (v0 drifting towards θ at speed κ), times the window's calendar time. The others: at-the-money implied
+(SVI from the implied-volatility-surface work, interpolated to the window; for windows shorter than the
+nearest expiry, that expiry's level), India VIX (21 days), GJR-GARCH with Student-t shocks refitted each
+January, EWMA and the last 20 days' variance as the baseline. Forecasts that run high on average are also
+scaled by realised ÷ forecast over windows that had already ended (at least 250, so scoring starts in 2016).
+Loss is QLIKE; t statistics are paired with Newey–West lags equal to the horizon. The rule for free against
+stabilised was fixed before this run: lower 21-day scaled loss, a tie going to the smaller hold-out miss.
+
+- **The free fit goes forward.** At 21 days free and stabilised are a tie (t −1.53), so the smaller miss on
+  held-out end strikes (finding 3) decides it.
+- **Raw Heston forecasts run high.** At 21 days the free fit's forecast averages 1.51 times what happened,
+  against 1.27 for at-the-money implied and 1.30 for GJR-GARCH.
+- **Scaled, Heston and implied are level.** 21-day loss against the 20-day variance: Heston free −34.4%,
+  at-the-money implied −35.7% (Heston against implied t 1.03); 63 days: −35.6% and −34.0% (t −0.31).
+- **Heston is ahead at 5 days, with a caveat.** −24.6% against −21.7% (t −2.50), but before 2019 the
+  shortest NIFTY expiry was weeks away, so implied vol there is the nearest expiry's level.
+- **GARCH trails the option-based forecasts.** Scaled GJR-GARCH: −15.1%, −17.7% and −24.9% at 5, 21 and
+  63 days; at 21 days the free Heston forecast beats it with t −1.85.
+
 ## Quick start
 
 ```bash
 uv sync
-HC_OPTIONS_DIR=/path/to/options uv run hc report pricer   # topics: pricer, synthetic, daily
+HC_OPTIONS_DIR=/path/to/options HC_LAKE_DIR=/path/to/lake uv run hc report pricer   # topics: pricer, synthetic, daily, forecast
 uv run python scripts/build_site.py                      # site/index.html from docs/data
 uv run pytest
 ```
@@ -110,6 +135,8 @@ runs the lab's formulas in node against Python.
   days with known numbers.
 - `src/hc/daily.py`: daily free and stabilised fits, quote selection, hold-out tests (cached in
   `data/derived`, not committed); `stats.py`: Diebold–Mariano test.
+- `src/hc/forecast.py`: realised variance windows, the implied, Heston, GARCH, EWMA and 20-day forecasts,
+  past-only scaling, QLIKE.
 - `src/hc/reports.py`, `plots.py`, `site.py`: report numbers and charts, chart style, the lab page.
 - Conventions: choices are made on 2015-2019 and checked once on 2020-2022 and 2023 – Nov 2025; T is calendar
   days / 365.

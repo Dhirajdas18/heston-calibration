@@ -37,3 +37,11 @@ def market(end: str = LAST_DAY, lake_dir=None) -> pd.DataFrame:
     d = Path(lake_dir) if lake_dir else _dir("HC_LAKE_DIR")
     return pd.read_parquet(d / "market.parquet", columns=["date", "nifty", "vix"],
                            filters=[("date", "<=", _end(end))])
+
+
+def svi_daily(end: str = LAST_DAY, options_dir=None) -> pd.DataFrame:
+    """The implied-vol-surface work's daily SVI slices (derived/svi_daily.parquet beside the options
+    folder), up to min(end, LAST_DAY)."""
+    d = Path(options_dir) if options_dir else _dir("HC_OPTIONS_DIR")
+    return pd.read_parquet(d.parent / "derived" / "svi_daily.parquet",
+                           filters=[("date", "<=", _end(end))])

@@ -294,4 +294,99 @@ def report_daily(out_dir: Path) -> dict:
     return out
 
 
-REPORTS = {"pricer": report_pricer, "synthetic": report_synthetic, "daily": report_daily}
+FC_NAMES = {"heston_free": "Heston free", "heston_stab": "Heston stabilised",
+            "atm": "at-the-money implied", "vix": "India VIX", "garch": "GJR-GARCH", "ewma": "EWMA"}
+SCALED = ("heston_free", "heston_stab", "atm", "vix", "garch")  # forecasts with a level bias
+
+
+def forecast_table(end: str = PICK_END) -> pd.DataFrame:
+    """Every forecast and its past-only scaled version, for each origin day and horizon."""
+    from hc.daily import fits
+    from hc.data import market, svi_daily
+    from hc.forecast import build, past_scale
+
+    m = market(end=end).set_index("date")
+    d = build(fits(end), svi_daily(end), m["nifty"].dropna(), m["vix"])
+    parts = []
+    for _, g in d.groupby("h"):
+        g = g.copy()
+        for c in SCALED:
+            g[c + "_scaled"] = g[c] * past_scale(g, c)
+        parts.append(g)
+    return pd.concat(parts, ignore_index=True)
+
+
+def forecast_chart(out_dir: Path, rel: dict) -> None:
+    fig, ax = plt.subplots(figsize=(10, 4.7))
+    show = ["heston_free_scaled", "heston_stab_scaled", "atm_scaled", "garch_scaled", "ewma"]
+    hs = sorted(rel)
+    width = 0.16
+    for j, c in enumerate(show):
+        x = np.arange(len(hs)) + (j - 2) * width
+        y = [100 * rel[h][c][0] for h in hs]
+        name = FC_NAMES[c.replace("_scaled", "")] + (", scaled" if c.endswith("_scaled") else "")
+        ax.bar(x, y, width * 0.9, color=plots.SERIES[j], label=name)
+    ax.axhline(0, color=plots.MUTED, lw=1)
+    ax.set_xticks(np.arange(len(hs)), [f"next {h} trading days" for h in hs])
+    ax.set_ylabel("Forecast loss vs the 20-day variance (%)")
+    ax.set_title("Below zero beats the last 20 days’ variance (QLIKE, 2016-2019)", loc="left")
+    ax.legend(frameon=False, ncol=3, loc="lower left", bbox_to_anchor=(0, -0.32))
+    ax.grid(axis="x", visible=False)
+    fig.subplots_adjust(bottom=0.25)
+    plots.save(fig, out_dir, "forecast")
+
+
+def report_forecast(out_dir: Path) -> dict:
+    """Forecasting NIFTY's realised variance over 5, 21, 63 days, 2015-2019, scored by QLIKE on days
+    where every past-only scaled forecast exists; the free/stabilised winner by rule 1a."""
+    from hc.forecast import qlike
+    from hc.stats import dm
+
+    d = forecast_table()
+    res, out, rel = {"h": {}}, {}, {}
+    for h, g in d.groupby("h"):
+        cols = [c for c in ("heston_free", "heston_stab", "atm", "garch", "ewma", "hist20")]
+        cols += [c + "_scaled" for c in ("heston_free", "heston_stab", "atm", "garch")]
+        if h == 21:
+            cols += ["vix", "vix_scaled"]
+        g = g.dropna(subset=cols + ["realised"]).sort_values("date")
+        base = qlike(g["realised"], g["hist20"])
+        loss = {c: qlike(g["realised"], g[c]) for c in cols if c != "hist20"}
+        rel[h] = {c: (float(v.mean() / base.mean() - 1), dm(v - base, h)[0])
+                  for c, v in loss.items()}
+        ratio = {c: float(g[c].mean() / g["realised"].mean()) for c in SCALED if c in cols}
+        fs_raw = dm(loss["heston_free"] - loss["heston_stab"], h)
+        fs_sc = dm(loss["heston_free_scaled"] - loss["heston_stab_scaled"], h)
+        h_atm = dm(loss["heston_free_scaled"] - loss["atm_scaled"], h)
+        h_garch = dm(loss["heston_free_scaled"] - loss["garch_scaled"], h)
+        res["h"][int(h)] = {"days": len(g), "first": str(g["date"].min().date()),
+                            "last": str(g["date"].max().date()), "rel": rel[h], "ratio": ratio,
+                            "free_vs_stab_raw": fs_raw, "free_vs_stab_scaled": fs_sc,
+                            "heston_vs_atm_scaled": h_atm, "heston_vs_garch_scaled": h_garch,
+                            "mean": {c: float(v.mean()) for c, v in loss.items()}}
+        out[f"{h} days: origins"] = (f"{len(g):,} ({g['date'].min():%Y-%m-%d} to "
+                                     f"{g['date'].max():%Y-%m-%d})")
+        out[f"  {h} days: average forecast / average realised"] = ", ".join(
+            f"{FC_NAMES[c]} {v:.2f}" for c, v in ratio.items())
+        out[f"  {h} days: QLIKE vs 20-day variance (t)"] = "; ".join(
+            f"{FC_NAMES[c.replace('_scaled', '')]}{' scaled' if c.endswith('_scaled') else ''} "
+            f"{v:+.1%} ({t:.1f})" for c, (v, t) in rel[h].items())
+        out[f"  {h} days: free − stabilised t (raw / scaled); free scaled − implied scaled t; "
+            "− GARCH scaled t"] = (f"{fs_raw[0]:.2f} / {fs_sc[0]:.2f}; {h_atm[0]:.2f}; "
+                                   f"{h_garch[0]:.2f}")
+    w = res["h"][21]
+    t = w["free_vs_stab_scaled"][0]
+    winner = ("free" if t < -1.96 else "stabilised" if t > 1.96 else "free")  # tie → topic 3 wings
+    res["winner"] = winner
+    res["winner_reason"] = ("a tie (|t| < 1.96), broken by the smaller miss on held-out end strikes"
+                            if abs(t) < 1.96 else "lower 21-day scaled QLIKE")
+    out["rule 1a winner (21-day scaled QLIKE; tie → hold-out wings)"] = (
+        f"{winner}: {res['winner_reason']} (t {t:.2f})")
+    forecast_chart(out_dir, rel)
+    DATA.mkdir(parents=True, exist_ok=True)
+    (DATA / "forecast.json").write_text(json.dumps(res, indent=1))
+    return out
+
+
+REPORTS = {"pricer": report_pricer, "synthetic": report_synthetic, "daily": report_daily,
+           "forecast": report_forecast}
