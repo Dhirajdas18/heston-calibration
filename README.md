@@ -19,7 +19,7 @@ move the five numbers and watch the volatility smile change.
 - [x] Volatility forecasts: Heston against at-the-money implied vol and GARCH
 - [x] Risk signals beyond India VIX, implied vol, skew and the volatility risk premium
 - [x] Once-only checks on later years
-- [ ] What to use
+- [x] What to use
 
 ## Findings
 
@@ -151,11 +151,28 @@ nothing. Earlier work in this series has looked at NIFTY over 2023-2025, though 
   2023-2025 (t 1.03). Hold-out misses stay in the order SVI, free, stabilised in both windows (wings 0.71,
   1.16, 1.26 vol points in 2023-2025), and κ sits at its cap on 76% and 87% of days.
 
+### 7. What to use: SVI for the smile, implied vol for forecasts, and no Heston signals
+
+<a href="docs/img/verdict.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/verdict.png"><img src="docs/img/verdict.gif" alt="Left: miss on held-out end strikes by period, lowest for SVI, then free Heston, then stabilised Heston, in 2015-2019, 2020-2022 and 2023-2025. Right: 21-day forecast loss against the 20-day variance for scaled Heston and scaled at-the-money implied, close to each other in every period" width="720"></picture></a>
+
+The saved results of findings 3 to 6, side by side (`hc report verdict` reads them and recomputes nothing).
+2015-2019 forecasts are scaled with past windows only; the later periods use the 2015-2019 scale, frozen.
+
+- **For the smile, SVI.** Its miss on held-out end strikes is 0.84, 1.41 and 0.71 vol points in the three
+  periods, against 1.16, 2.09 and 1.16 for free Heston and 1.37, 2.43 and 1.26 for stabilised Heston.
+- **For a volatility forecast, at-the-money implied (or India VIX), scaled.** 21-day loss against the 20-day
+  variance: −35.7%, +8.9% and −66.4%, with Heston at −34.4%, +7.3% and −63.5%; the gap is never
+  significant (Heston against implied t 1.03, −0.85, 1.03), and implied needs no calibration.
+- **For warning signs, leave Heston out.** Added to India VIX, implied vol, skew and the risk premium, its
+  numbers changed the volatility error by +2.2%, −0.6% and +14.9%, and the drawdown error by +3.2%, +0.1%
+  and +27.9%.
+- **What Heston is good for here.** Seeing what each number does to the smile (the lab above).
+
 ## Quick start
 
 ```bash
 uv sync
-HC_OPTIONS_DIR=/path/to/options HC_LAKE_DIR=/path/to/lake uv run hc report pricer   # topics: pricer, synthetic, daily, forecast, features, checkview
+HC_OPTIONS_DIR=/path/to/options HC_LAKE_DIR=/path/to/lake uv run hc report pricer   # topics: pricer, synthetic, daily, forecast, features, checkview, verdict
 uv run python scripts/build_site.py                      # site/index.html from docs/data
 uv run pytest
 ```

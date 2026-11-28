@@ -595,6 +595,53 @@ def report_checkview(out_dir: Path) -> dict:
     return out
 
 
-REPORTS = {"pricer": report_pricer, "synthetic": report_synthetic, "daily": report_daily,
-           "forecast": report_forecast, "features": report_features, "check": report_check,
-           "checkview": report_checkview}
+def report_verdict(out_dir: Path) -> dict:
+    """What to use: the saved results of findings 3-6 side by side (reads docs/data and
+    runs/check.json; recomputes nothing)."""
+    daily = json.loads((DATA / "daily.json").read_text())
+    fc = json.loads((DATA / "forecast.json").read_text())
+    chk = json.loads((RUNS / "check.json").read_text())
+    feat = json.loads((DATA / "features.json").read_text())
+    periods = ["2015-2019", *chk["windows"]]
+    wings = {"2015-2019": daily["wings"]} | {w: chk["windows"][w]["holdout"]["wings"]
+                                             for w in chk["windows"]}
+    q21 = {"2015-2019": {"heston_free": fc["h"]["21"]["rel"]["heston_free_scaled"][0],
+                         "atm": fc["h"]["21"]["rel"]["atm_scaled"][0]}}
+    q21 |= {w: {"heston_free": chk["windows"][w]["forecast21"]["heston_free"],
+                "atm": chk["windows"][w]["forecast21"]["atm"]} for w in chk["windows"]}
+    fig, (a, b) = plt.subplots(1, 2, figsize=(12, 4.4))
+    x = np.arange(len(periods))
+    for j, (k, lab) in enumerate((("svi", "SVI per expiry"), ("free", "Heston free"),
+                                  ("stab", "Heston stabilised"))):
+        a.bar(x + (j - 1) * 0.26, [100 * wings[p][k] for p in periods], 0.24,
+              color=[plots.SERIES[2], plots.SERIES[0], plots.SERIES[1]][j], label=lab)
+    a.set_ylabel("Miss on held-out end strikes (vol points)")
+    a.set_title("For the smile: SVI every period", loc="left")
+    for j, (k, lab) in enumerate((("heston_free", "Heston free, scaled"),
+                                  ("atm", "at-the-money implied, scaled"))):
+        b.bar(x + (j - 0.5) * 0.36, [100 * q21[p][k] for p in periods], 0.33,
+              color=[plots.SERIES[0], plots.SERIES[2]][j], label=lab)
+    b.axhline(0, color=plots.MUTED, lw=1)
+    b.set_ylabel("21-day forecast loss vs 20-day variance (%)")
+    b.set_title("For a forecast: implied does as well", loc="left")
+    for ax in (a, b):
+        ax.set_xticks(x, [p.replace("-", "–") for p in periods])
+        ax.legend(frameon=False, loc="lower left", bbox_to_anchor=(0, -0.3), ncol=2)
+        ax.grid(axis="x", visible=False)
+    fig.subplots_adjust(bottom=0.27, wspace=0.28)
+    plots.save(fig, out_dir, "verdict")
+    out = {f"hold-out wings miss {p}: SVI / free / stabilised (vol pts)":
+           " / ".join(f"{100 * wings[p][k]:.2f}" for k in ("svi", "free", "stab")) for p in periods}
+    out |= {f"21-day loss vs 20-day {p}: Heston free / implied (scaled)":
+            f"{q21[p]['heston_free']:+.1%} / {q21[p]['atm']:+.1%}" for p in periods}
+    out["Heston features added to VIX, implied, skew, VRP (vol / drawdown error)"] = "; ".join(
+        [f"2015-2019 {feat['targets']['y_vol']['change']:+.1%} / "
+         f"{feat['targets']['y_dd']['change']:+.1%}"]
+        + [f"{w} {chk['windows'][w]['y_vol']['change']:+.1%} / "
+           f"{chk['windows'][w]['y_dd']['change']:+.1%}" for w in chk["windows"]])
+    return out
+
+
+REPORTS = {"verdict": report_verdict, "pricer": report_pricer, "synthetic": report_synthetic,
+           "daily": report_daily, "forecast": report_forecast, "features": report_features,
+           "check": report_check, "checkview": report_checkview}

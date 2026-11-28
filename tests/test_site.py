@@ -28,7 +28,7 @@ def test_site_builds():
     assert "Heston lab" in html and "The smile Heston draws" in html
     assert "Which numbers can be pinned down" in html and "Daily NIFTY fits" in html
     assert "Forecasting NIFTY’s volatility" in html and "add warning signs" in html
-    assert "Later years, checked once" in html
+    assert "Later years, checked once" in html and "What to use" in html
     assert not re.search(r"\$[a-z_]+\b", html.split("<script")[0])
     assert "$nodes" not in html and ("quant" + "-lab") not in html.lower()
 

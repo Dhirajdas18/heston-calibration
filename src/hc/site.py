@@ -30,7 +30,22 @@ def lab_section(d: dict) -> str:
         lab = lab.replace(k, v)
     return (lab + recovery_table(d["synthetic"]) + daily_table(d["daily"])
             + forecast_html(d["forecast"]) + features_html(d["features"])
-            + check_html(d["check"], d["features"]))
+            + check_html(d["check"], d["features"]) + VERDICT)
+
+
+VERDICT = """
+<h3 id="verdict">What to use</h3>
+<ul class="plain">
+<li>To describe the smile: SVI fitted to each expiry. It missed held-out quotes least in every
+period.</li>
+<li>To forecast NIFTY’s volatility: at-the-money implied vol or India VIX, scaled by its past
+average miss. Heston’s expected variance does about as well, at the cost of a daily
+calibration.</li>
+<li>As warning signs for the next month: India VIX, implied vol, skew and the risk premium. Adding
+Heston’s numbers never helped and made 2023–2025 clearly worse.</li>
+<li>Heston itself: a clean way to see what each number does to the smile (the lab above), not a
+signal.</li>
+</ul>"""
 
 
 def check_html(c: dict, f: dict) -> str:
