@@ -1,0 +1,97 @@
+<h3 id="smile">The smile Heston draws</h3>
+<p class="note">How to read it: implied volatility across strikes (log-moneyness ln(K/F), left is lower strikes)
+for one expiry, computed in your browser from the five numbers. ρ below zero tilts the smile down to the right,
+as NIFTY’s does; ξ bends it; v0 and θ set its level now and later; κ sets how fast it moves from one to the
+other.</p>
+<form class="calc" id="h-form" onsubmit="return false">
+  <label>Today's variance v0 <input id="h-v0" type="number" step="any" min="0.0001" value="0.03" required></label>
+  <label>Long-run variance θ <input id="h-theta" type="number" step="any" min="0.0001" value="0.04" required></label>
+  <label>Reversion speed κ <input id="h-kappa" type="number" step="any" min="0.01" value="2" required></label>
+  <label>Vol of vol ξ <input id="h-xi" type="number" step="any" min="0.01" value="0.5" required></label>
+  <label>Spot–vol correlation ρ <input id="h-rho" type="number" step="any" min="-0.99" max="0.99" value="-0.6" required></label>
+  <label>Days to expiry <input id="h-days" type="number" step="1" min="2" max="730" value="91" required></label>
+</form>
+<p class="note" id="h-status" aria-live="polite"></p>
+<div id="h-chart" class="sim-chart short" role="img" aria-label="Implied volatility smile from the Heston parameters"></div>
+<script id="hc-math">
+// Heston prices and Black-76 implied vols, the same formulas as hc.heston and hc.surface (R = 6.5%).
+(() => {
+  const NODES = $nodes;  // 512-point Gauss–Legendre on [-1, 1], from numpy
+  const R = 0.065;
+  const c = (re, im = 0) => ({ re, im });
+  const add = (a, b) => c(a.re + b.re, a.im + b.im);
+  const sub = (a, b) => c(a.re - b.re, a.im - b.im);
+  const mul = (a, b) => c(a.re * b.re - a.im * b.im, a.re * b.im + a.im * b.re);
+  const div = (a, b) => { const d = b.re * b.re + b.im * b.im; return c((a.re * b.re + a.im * b.im) / d, (a.im * b.re - a.re * b.im) / d); };
+  const sc = (a, s) => c(a.re * s, a.im * s);
+  const cexp = (a) => { const e = Math.exp(a.re); return c(e * Math.cos(a.im), e * Math.sin(a.im)); };
+  const clog = (a) => c(Math.log(Math.hypot(a.re, a.im)), Math.atan2(a.im, a.re));
+  const csqrt = (a) => { const r = Math.hypot(a.re, a.im); const re = Math.sqrt((r + a.re) / 2); const im = Math.sign(a.im || 1) * Math.sqrt(Math.max(r - a.re, 0) / 2); return c(re, im); };
+  const clog1p = (a) => clog(add(c(1), a));
+  function cf(u, T, p) {  // u complex
+    const i = c(0, 1);
+    const a = sub(c(p.kappa), mul(c(p.rho * p.xi), mul(i, u)));
+    const q = add(mul(i, u), mul(u, u));
+    const d = csqrt(add(mul(a, a), sc(q, p.xi * p.xi)));
+    const apd = add(a, d);
+    const amd = sc(div(q, apd), -p.xi * p.xi);
+    const g = div(amd, apd);
+    const e = cexp(sc(d, -T));
+    const lr = sub(clog1p(sc(mul(g, e), -1)), clog1p(sc(g, -1)));
+    const C = sub(sc(div(q, apd), -p.kappa * p.theta * T), sc(lr, 2 * p.kappa * p.theta / (p.xi * p.xi)));
+    const D = div(mul(sc(div(q, apd), -1), sub(c(1), e)), sub(c(1), mul(g, e)));
+    return cexp(add(C, sc(D, p.v0)));
+  }
+  function upper(T, p) { const v = Math.max(Math.min(p.v0, p.theta), 1e-4); return Math.min(Math.max(Math.sqrt(60 / (v * T)), 50), 3000); }
+  function price(F, K, T, p, kind = "call") {
+    const U = upper(T, p);
+    let integral = 0;
+    const k = Math.log(K / F);
+    for (let j = 0; j < NODES.x.length; j++) {
+      const u = U * (NODES.x[j] + 1) / 2, w = U / 2 * NODES.w[j];
+      const phi = cf(c(u, -0.5), T, p);
+      const z = mul(cexp(c(0, -u * k)), phi);
+      integral += w * z.re / (u * u + 0.25);
+    }
+    let call = Math.exp(-R * T) * (F - Math.sqrt(F * K) / Math.PI * integral);
+    if (kind !== "call") call -= Math.exp(-R * T) * (F - K);
+    return Math.max(call, 0);
+  }
+  const ncdf = (x) => { const t = 1 / (1 + 0.3275911 * Math.abs(x) / Math.SQRT2); const e = 1 - t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429)))) * Math.exp(-x * x / 2); return x >= 0 ? (1 + e) / 2 : (1 - e) / 2; };
+  function black76(F, K, T, s, kind) {
+    const d1 = (Math.log(F / K) + 0.5 * s * s * T) / (s * Math.sqrt(T)), d2 = d1 - s * Math.sqrt(T);
+    const call = Math.exp(-R * T) * (F * ncdf(d1) - K * ncdf(d2));
+    return kind === "call" ? call : call - Math.exp(-R * T) * (F - K);
+  }
+  function impliedVol(px, F, K, T, kind) {
+    let lo = 1e-4, hi = 5;
+    for (let n = 0; n < 200; n++) { const m = (lo + hi) / 2; if (black76(F, K, T, m, kind) > px) hi = m; else lo = m; }
+    return (lo + hi) / 2;
+  }
+  window.hcPrice = price;
+  window.hcImplied = (F, K, T, p) => { const kind = K < F ? "put" : "call"; return impliedVol(price(F, K, T, p, kind), F, K, T, kind); };
+})();
+</script>
+<script>
+(() => {
+  const el = (id) => document.getElementById(id), css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  const ids = ["v0", "theta", "kappa", "xi", "rho", "days"];
+  function draw() {
+    const v = Object.fromEntries(ids.map((i) => [i, parseFloat(el("h-" + i).value)]));
+    if (!ids.every((i) => el("h-" + i).checkValidity() && isFinite(v[i]))) { el("h-status").textContent = "Check the inputs."; return; }
+    const T = v.days / 365, k = Array.from({ length: 41 }, (_, j) => -0.25 + j * 0.01125);
+    const iv = k.map((x) => 100 * window.hcImplied(100, 100 * Math.exp(x), T, v));
+    const feller = 2 * v.kappa * v.theta > v.xi * v.xi;
+    el("h-status").textContent = `At-the-money ${iv[Math.round(0.25 / 0.01125)].toFixed(1)}%, ${(iv[0] - iv[iv.length - 1]).toFixed(1)} points higher at the lowest strike than the highest. ${feller ? "" : "2κθ < ξ²: variance can touch zero (Feller condition fails)."}`;
+    Plotly.react("h-chart", [{ x: k, y: iv, mode: "lines", line: { color: css("--accent"), width: 2 }, hovertemplate: "ln(K/F) %{x:.2f}: %{y:.2f}%<extra></extra>" }], {
+      margin: { l: 48, r: 16, t: 8, b: 40 }, paper_bgcolor: css("--surface"), plot_bgcolor: css("--surface"),
+      font: { color: css("--text-2"), size: 12 }, showlegend: false,
+      xaxis: { title: "Log-moneyness ln(K/F)", gridcolor: css("--grid") },
+      yaxis: { title: "Implied volatility (%)", gridcolor: css("--grid") },
+    }, { displaylogo: false, responsive: true });
+  }
+  for (const i of ids) el("h-" + i).addEventListener("input", draw);
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw);
+  draw();
+})();
+</script>

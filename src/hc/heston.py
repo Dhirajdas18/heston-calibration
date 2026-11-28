@@ -58,8 +58,8 @@ def implied(F, K, T, p: dict, kind: str = "call", r: float = s.R) -> np.ndarray:
 
 
 def mc_price(F, K, T, p: dict, n_paths: int = 100_000, n_steps: int = 200, seed: int = 0,
-             r: float = s.R) -> tuple[np.ndarray, np.ndarray]:
-    """Monte Carlo call prices and their standard errors (full-truncation Euler)."""
+             r: float = s.R, kind: str = "call") -> tuple[np.ndarray, np.ndarray]:
+    """Monte Carlo prices and their standard errors (full-truncation Euler)."""
     rng = np.random.default_rng(seed)
     dt = T / n_steps
     x = np.zeros(n_paths)
@@ -70,5 +70,6 @@ def mc_price(F, K, T, p: dict, n_paths: int = 100_000, n_steps: int = 200, seed:
         vp = np.maximum(v, 0)
         x += -0.5 * vp * dt + np.sqrt(vp * dt) * z1
         v += p["kappa"] * (p["theta"] - vp) * dt + p["xi"] * np.sqrt(vp * dt) * z2
-    payoff = np.maximum(F * np.exp(x)[:, None] - np.atleast_1d(K)[None, :], 0) * np.exp(-r * T)
+    gain = F * np.exp(x)[:, None] - np.atleast_1d(K)[None, :]
+    payoff = np.maximum(gain if kind == "call" else -gain, 0) * np.exp(-r * T)
     return payoff.mean(axis=0), payoff.std(axis=0, ddof=1) / np.sqrt(n_paths)

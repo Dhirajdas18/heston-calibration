@@ -1,0 +1,11 @@
+{
+ "days": 1222,
+ "first": "2015-01-02",
+ "last": "2019-12-31",
+ "expiries_median": 4.0,
+ "quotes_median": 120.0,
+ "mc_max_vol_err": 0.0013789405448785819,
+ "mc_max_z": 1.5948949957553558,
+ "bs_rel_err": 8.262687589688511e-08,
+ "prices_per_second": 145252.7599971035
+}
