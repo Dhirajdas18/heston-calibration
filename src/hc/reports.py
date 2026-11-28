@@ -388,5 +388,85 @@ def report_forecast(out_dir: Path) -> dict:
     return out
 
 
+def features_table(end: str = PICK_END) -> pd.DataFrame:
+    from hc.daily import fits
+    from hc.data import market, svi_daily
+    from hc.features import table
+
+    m = market(end=end).set_index("date")
+    return table(fits(PICK_END), svi_daily(end), m["nifty"].dropna(), m["vix"])
+
+
+def features_chart(out_dir: Path, d: pd.DataFrame) -> None:
+    fig, ax = plt.subplots(figsize=(10, 4.7))
+    tl = d.set_index("date")
+    for j, (c, lab) in enumerate((("y_vol", "realised (next 21 days)"),
+                                  ("p_vol_c", "control model"), ("p_vol_h", "control + Heston"))):
+        v = 100 * np.sqrt(np.exp(tl[c]))
+        ax.plot(v.index, v, color=[plots.MUTED, plots.SERIES[0], plots.SERIES[1]][j],
+                lw=1 if j == 0 else 2, label=lab)
+    ax.set_ylabel("NIFTY volatility, next 21 days (% a year)")
+    ax.set_title("Adding Heston’s numbers barely moves the forecast", loc="left")
+    ax.legend(frameon=False, ncol=3, loc="lower left", bbox_to_anchor=(0, -0.28))
+    ax.grid(axis="x", visible=False)
+    fig.subplots_adjust(bottom=0.22)
+    plots.save(fig, out_dir, "features")
+
+
+def _coefs(names: list[str], b: np.ndarray) -> dict:
+    return dict(zip(["const", *names], b.tolist(), strict=True))
+
+
+def report_features(out_dir: Path) -> dict:
+    """Rule 2a on 2015-2019: Heston features (free fit) added to a control model (India VIX, 30-day
+    at-the-money implied, skew, volatility risk premium) for NIFTY's next-21-day realised variance
+    and drawdown, out of sample (expanding window, monthly refits, finished windows only)."""
+    from hc.features import CONTROLS, HESTON, TARGETS, fit_ols, rolling_oos
+    from hc.stats import dm
+
+    d = features_table()
+    res = {"rows": len(d), "first": str(d["date"].min().date()),
+           "last": str(d["date"].max().date()), "targets": {}}
+    out = {"rows (all features and targets)": f"{len(d):,} ({res['first']} to {res['last']})"}
+    for y in TARGETS:
+        key = y.split("_")[1]
+        d[f"p_{key}_c"] = rolling_oos(d, y, CONTROLS)
+        d[f"p_{key}_h"] = rolling_oos(d, y, CONTROLS + HESTON)
+        g = d.dropna(subset=[f"p_{key}_c", f"p_{key}_h"])
+        ec = (g[y] - g[f"p_{key}_c"]) ** 2
+        eh = (g[y] - g[f"p_{key}_h"]) ** 2
+        t, p = dm(eh - ec, 21)  # overlapping 21-day windows
+        frozen = d[d["end"] <= pd.Timestamp(PICK_END)]
+        bc, bh = fit_ols(frozen, y, CONTROLS), fit_ols(frozen, y, CONTROLS + HESTON)
+        res["targets"][y] = {"days": len(g), "first": str(g["date"].min().date()),
+                             "mse_control": float(ec.mean()), "mse_heston": float(eh.mean()),
+                             "change": float(eh.mean() / ec.mean() - 1), "t": t, "p": p,
+                             "pass": bool(t < 0 and p < 0.05),
+                             "frozen": {"control": _coefs(CONTROLS, bc),
+                                        "heston": _coefs(CONTROLS + HESTON, bh)}}
+        name = "realised variance (log)" if key == "vol" else "drawdown"
+        out[f"{name}: out-of-sample days"] = f"{len(g):,} (from {g['date'].min():%Y-%m-%d})"
+        out[f"  {name}: squared error, control → control + Heston"] = (
+            f"{ec.mean():.4g} → {eh.mean():.4g} ({eh.mean() / ec.mean() - 1:+.1%}); "
+            f"t {t:.2f}, p {p:.3f}")
+    res["pass"] = any(v["pass"] for v in res["targets"].values())
+    extreme = d[(d["theta"] > 0.99) | (d["kappa"] < 0.1)]  # θ at its bound / κ near zero
+    res["theta_or_kappa_at_edge"] = {"days": len(extreme),
+                                     "v0_theta_min": float(d["v0_theta"].min())}
+    out["days with θ at its bound of 1 or κ below 0.1 (v0 − θ unreliable); lowest v0 − θ"] = (
+        f"{len(extreme)}; {d['v0_theta'].min():.2f}")
+    corr = d[CONTROLS + HESTON].corr().loc[HESTON, CONTROLS]
+    res["corr"] = corr.round(3).to_dict()
+    out["largest correlation of each Heston feature with a control"] = "; ".join(
+        f"{h} {corr.loc[h].abs().idxmax()} {corr.loc[h, corr.loc[h].abs().idxmax()]:+.2f}"
+        for h in HESTON)
+    out["rule 2a on 2015-2019 (either target, Heston better, p < 0.05)"] = (
+        "pass" if res["pass"] else "fail")
+    features_chart(out_dir, d.dropna(subset=["p_vol_c", "p_vol_h"]))
+    DATA.mkdir(parents=True, exist_ok=True)
+    (DATA / "features.json").write_text(json.dumps(res, indent=1))
+    return out
+
+
 REPORTS = {"pricer": report_pricer, "synthetic": report_synthetic, "daily": report_daily,
-           "forecast": report_forecast}
+           "forecast": report_forecast, "features": report_features}

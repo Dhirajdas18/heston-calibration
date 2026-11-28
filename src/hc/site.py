@@ -29,7 +29,29 @@ def lab_section(d: dict) -> str:
     for k, v in fill.items():
         lab = lab.replace(k, v)
     return (lab + recovery_table(d["synthetic"]) + daily_table(d["daily"])
-            + forecast_html(d["forecast"]))
+            + forecast_html(d["forecast"]) + features_html(d["features"]))
+
+
+def features_html(r: dict) -> str:
+    """Control model against control + Heston, out of sample, for both targets."""
+    rows = []
+    for y, name in (("y_vol", "Volatility, next 21 days"), ("y_dd", "Drawdown, next 21 days")):
+        t = r["targets"][y]
+        rows.append(f"<tr><th scope=\"row\">{name}</th><td>{100 * t['change']:+.1f}%</td>"
+                    f"<td>{t['t']:.2f}</td><td>{t['p']:.3f}</td></tr>")
+    verdict = "passes" if r["pass"] else "fails"
+    return f"""
+<h3 id="signals">Do Heston’s numbers add warning signs?</h3>
+<p class="note">How to read it: a model that already knows India VIX, 30-day at-the-money
+implied vol, the skew (95% put minus 105% call) and the gap between implied and recent realised
+vol, refitted monthly on past data only, against the same model plus Heston’s vol of vol, spot–vol
+correlation, v0 − θ and expected variance. The first column is the change in forecast error
+when Heston is added (below zero would mean it helps). The rule set in advance (better, with p
+below 0.05, on either target) {verdict} on {r['first'][:4]}–{r['last'][:4]}.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Heston feature test">
+<table class="data"><thead><tr><th scope="col">Target</th><th scope="col">Error change</th>
+<th scope="col">t</th><th scope="col">p</th></tr></thead>
+<tbody>{"".join(rows)}</tbody></table></div>"""
 
 
 def forecast_html(r: dict) -> str:

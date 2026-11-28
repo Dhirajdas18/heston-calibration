@@ -15,6 +15,7 @@ def main() -> None:
          "synthetic": json.loads(Path("docs/data/synthetic.json").read_text()),
          "daily": json.loads(Path("docs/data/daily.json").read_text()),
          "forecast": json.loads(Path("docs/data/forecast.json").read_text()),
+         "features": json.loads(Path("docs/data/features.json").read_text()),
          "nodes": {"x": x.tolist(), "w": w.tolist()}}
     out = Path("site/index.html")
     out.parent.mkdir(exist_ok=True)

@@ -17,7 +17,7 @@ move the five numbers and watch the volatility smile change.
 - [x] Calibration on made-up surfaces: which parameters can be recovered
 - [x] Daily NIFTY fits, free and stabilised, against SVI on held-out strikes
 - [x] Volatility forecasts: Heston against at-the-money implied vol and GARCH
-- [ ] Risk signals beyond India VIX, implied vol, skew and the volatility risk premium
+- [x] Risk signals beyond India VIX, implied vol, skew and the volatility risk premium
 - [ ] Once-only checks on later years
 - [ ] What to use
 
@@ -111,11 +111,32 @@ stabilised was fixed before this run: lower 21-day scaled loss, a tie going to t
 - **GARCH trails the option-based forecasts.** Scaled GJR-GARCH: −15.1%, −17.7% and −24.9% at 5, 21 and
   63 days; at 21 days the free Heston forecast beats it with t −1.85.
 
+### 5. Heston's numbers add nothing beyond VIX, implied vol, skew and the risk premium
+
+<a href="docs/img/features.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/features.png"><img src="docs/img/features.gif" alt="NIFTY's realised volatility over the next 21 days, 2016-2019, with two forecasts that sit almost on top of each other: the control model and the control model plus Heston's numbers" width="720"></picture></a>
+
+The test set before the run: does adding Heston's numbers from the free daily fit (vol of vol ξ, spot–vol
+correlation ρ, v0 − θ and the log of its 30-day expected variance) improve the out-of-sample forecast of
+NIFTY's next 21 trading days over a model that already has India VIX, 30-day at-the-money implied vol (log
+variance), the skew (95% put minus 105% call implied vol at the nearest monthly expiry) and the volatility
+risk premium (30-day implied minus the last 21 days' realised vol)? Two targets: the log of the next 21 days'
+realised variance and the largest fall from a peak over them. Both models are plain least squares, refitted
+each month-end on days whose 21-day window had already ended (at least 250), so forecasts start in March
+2016. Pass: lower squared error, paired t below zero with p under 0.05 (Newey–West, 21 lags), on either
+target.
+
+- **The rule fails.** Adding Heston makes the volatility forecast 2.2% worse (t 1.04, p 0.300) and the
+  drawdown forecast 3.2% worse (t 1.22, p 0.221), over 916 days.
+- **Heston's expected variance is VIX again.** Its correlation with log VIX² is 0.98. ρ correlates −0.55
+  with the skew and ξ 0.47 with log VIX².
+- **v0 − θ is sometimes noise.** On 20 days θ sat at its bound of 1 or κ fell below 0.1, the κ–θ trade-off
+  of finding 2, and v0 − θ reached −0.99.
+
 ## Quick start
 
 ```bash
 uv sync
-HC_OPTIONS_DIR=/path/to/options HC_LAKE_DIR=/path/to/lake uv run hc report pricer   # topics: pricer, synthetic, daily, forecast
+HC_OPTIONS_DIR=/path/to/options HC_LAKE_DIR=/path/to/lake uv run hc report pricer   # topics: pricer, synthetic, daily, forecast, features
 uv run python scripts/build_site.py                      # site/index.html from docs/data
 uv run pytest
 ```
@@ -137,6 +158,7 @@ runs the lab's formulas in node against Python.
   `data/derived`, not committed); `stats.py`: Diebold–Mariano test.
 - `src/hc/forecast.py`: realised variance windows, the implied, Heston, GARCH, EWMA and 20-day forecasts,
   past-only scaling, QLIKE.
+- `src/hc/features.py`: next-21-day targets, control and Heston features, expanding-window regressions.
 - `src/hc/reports.py`, `plots.py`, `site.py`: report numbers and charts, chart style, the lab page.
 - Conventions: choices are made on 2015-2019 and checked once on 2020-2022 and 2023 – Nov 2025; T is calendar
   days / 365.
