@@ -202,4 +202,96 @@ def report_synthetic(out_dir: Path) -> dict:
     return out
 
 
-REPORTS = {"pricer": report_pricer, "synthetic": report_synthetic}
+POS = ("v0", "kappa", "theta", "xi")
+
+
+def common(f: pd.DataFrame) -> pd.DataFrame:
+    """Days where the free fit, the stabilised fit and SVI all have both hold-out errors."""
+    cols = [f"{sc}_{m}" for sc in ("between", "wings") for m in ("heston", "svi")]
+    cols += [f"s_{sc}_heston" for sc in ("between", "wings")]
+    return f.dropna(subset=cols).sort_values("date").reset_index(drop=True)
+
+
+def stability(f: pd.DataFrame, prefix: str = "") -> dict:
+    """Median day-to-day change: relative (|log change|) for v0, κ, θ, ξ and the 21-day expected
+    variance, absolute for ρ."""
+    from hc.heston import expected_var
+
+    out = {n: float(np.median(np.abs(np.diff(np.log(f[prefix + n]))))) for n in POS}
+    out["rho"] = float(np.median(np.abs(np.diff(f[prefix + "rho"]))))
+    ev = [expected_var({n: r[prefix + n] for n in ("v0", "kappa", "theta")}, HORIZON)
+          for _, r in f.iterrows()]
+    out["var21"] = float(np.median(np.abs(np.diff(np.log(ev)))))
+    return out
+
+
+def daily_chart(out_dir: Path, f: pd.DataFrame) -> None:
+    fig, (a, b) = plt.subplots(1, 2, figsize=(12, 4.4))
+    a.plot(f["date"], f["kappa"], color=plots.SERIES[0], lw=0.8, alpha=0.7, label="free (daily)")
+    a.plot(f["date"], f["s_kappa"], color=plots.SERIES[1], lw=2, label="stabilised (monthly)")
+    a.set_ylabel("Reversion speed κ (per year)")
+    a.set_title("The free fit’s κ jumps around, often at the cap", loc="left")
+    a.legend(frameon=False, loc="lower left")
+    m = f.set_index("date")[["wings_heston", "s_wings_heston", "wings_svi"]].resample("ME").mean()
+    for j, (c, lab) in enumerate((("wings_heston", "Heston free"), ("s_wings_heston",
+                                  "Heston stabilised"), ("wings_svi", "SVI per expiry"))):
+        b.plot(m.index, 100 * m[c], color=plots.SERIES[j], lw=2, label=lab)
+    b.set_ylabel("Miss on the end strikes (vol points)")
+    b.set_title("Held-out end strikes: SVI misses least", loc="left")
+    b.legend(frameon=False, loc="upper right")
+    for ax in (a, b):
+        ax.grid(axis="x", visible=False)
+    fig.subplots_adjust(wspace=0.28)
+    plots.save(fig, out_dir, "daily")
+
+
+def report_daily(out_dir: Path) -> dict:
+    """Heston fitted to every NIFTY trading day 2015-2019, free and stabilised, scored with SVI on
+    held-out quotes; day-to-day stability."""
+    from hc.daily import fits
+    from hc.stats import dm
+
+    f = common(fits(PICK_END))
+    res = {"days": len(f), "first": str(f["date"].min().date()),
+           "last": str(f["date"].max().date()), "quotes_median": float(f["n"].median()),
+           "expiries_median": float(f["expiries"].median()),
+           "rmse": {"free": float(f["rmse"].median()), "stab": float(f["s_rmse"].median())},
+           "kappa_at_cap": float((f["kappa"] > 19.9).mean()),
+           "params": {n: [float(f[n].quantile(q)) for q in (0.1, 0.5, 0.9)]
+                      for n in ("v0", "kappa", "theta", "xi", "rho")},
+           "stab_kappa_at_cap": float((f["s_kappa"] > 19.9).mean())}
+    for sc in ("between", "wings"):
+        res[sc] = {"free": float(f[f"{sc}_heston"].mean()),
+                   "stab": float(f[f"s_{sc}_heston"].mean()),
+                   "svi": float(f[f"{sc}_svi"].mean()),
+                   "dm_free_vs_stab": dm(f[f"{sc}_heston"] - f[f"s_{sc}_heston"]),
+                   "dm_free_vs_svi": dm(f[f"{sc}_heston"] - f[f"{sc}_svi"])}
+    res["stability"] = {"free": stability(f), "stab": stability(f, "s_")}
+    out = {"days scored (all three fits, both hold-outs)": f"{res['days']} ({res['first']} to "
+           f"{res['last']}); median {res['quotes_median']:.0f} quotes, "
+           f"{res['expiries_median']:.0f} expiries",
+           "in-sample error, median (vol pts): free / stabilised":
+               f"{100 * res['rmse']['free']:.2f} / {100 * res['rmse']['stab']:.2f}"}
+    for sc in ("between", "wings"):
+        r = res[sc]
+        out[f"hold-out '{sc}', mean miss (vol pts): free / stabilised / SVI"] = (
+            f"{100 * r['free']:.2f} / {100 * r['stab']:.2f} / {100 * r['svi']:.2f}")
+        out[f"  free vs stabilised t, p; free vs SVI t, p ({sc})"] = (
+            f"{r['dm_free_vs_stab'][0]:.2f}, {r['dm_free_vs_stab'][1]:.3f}; "
+            f"{r['dm_free_vs_svi'][0]:.2f}, {r['dm_free_vs_svi'][1]:.3f}")
+    for k in ("free", "stab"):
+        st = res["stability"][k]
+        out[f"median daily change ({k}): v0 / κ / θ / ξ (%), ρ, 21-day variance (%)"] = (
+            " / ".join(f"{100 * st[n]:.1f}" for n in POS)
+            + f", {st['rho']:.3f}, {100 * st['var21']:.1f}")
+    out["share of days at the κ cap of 20: free / stabilised"] = (
+        f"{100 * res['kappa_at_cap']:.0f}% / {100 * res['stab_kappa_at_cap']:.0f}%")
+    out["free fit, 10/50/90%: v0, κ, θ, ξ, ρ"] = "; ".join(
+        "/".join(f"{x:.3g}" for x in v) for v in res["params"].values())
+    daily_chart(out_dir, f)
+    DATA.mkdir(parents=True, exist_ok=True)
+    (DATA / "daily.json").write_text(json.dumps(res, indent=1))
+    return out
+
+
+REPORTS = {"pricer": report_pricer, "synthetic": report_synthetic, "daily": report_daily}

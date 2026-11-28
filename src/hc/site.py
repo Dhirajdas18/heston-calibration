@@ -28,7 +28,31 @@ def lab_section(d: dict) -> str:
     lab = LAB
     for k, v in fill.items():
         lab = lab.replace(k, v)
-    return lab + recovery_table(d["synthetic"])
+    return lab + recovery_table(d["synthetic"]) + daily_table(d["daily"])
+
+
+def daily_table(r: dict) -> str:
+    """Hold-out misses and day-to-day changes of the daily NIFTY fits."""
+    rows = []
+    for key, name in (("free", "Heston free"), ("stab", "Heston stabilised"), ("svi", "SVI")):
+        st = r["stability"].get(key)
+        steady = (f"<td>{100 * st['kappa']:.1f}%</td><td>{100 * st['var21']:.1f}%</td>" if st
+                  else "<td>–</td><td>–</td>")
+        rows.append(f"<tr><th scope=\"row\">{name}</th><td>{100 * r['between'][key]:.2f}</td>"
+                    f"<td>{100 * r['wings'][key]:.2f}</td>{steady}</tr>")
+    return f"""
+<h3 id="daily">Daily NIFTY fits, {r['first'][:4]}–{r['last'][:4]}</h3>
+<p class="note">How to read it: every trading day the model is refitted without some quotes,
+then judged on them: “between” hides every third strike inside the range, “wings” the two lowest
+and two highest strikes. Misses are averages in vol points ({r['days']:,} days). The last two
+columns show how much the numbers move from one day to the next (median): the pull-back speed κ
+and the variance expected over the next 21 days.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Daily fit results">
+<table class="data">
+<thead><tr><th scope="col">Fit</th><th scope="col">Miss, between</th>
+<th scope="col">Miss, wings</th><th scope="col">Daily change in κ</th>
+<th scope="col">Daily change in 21-day variance</th></tr></thead>
+<tbody>{"".join(rows)}</tbody></table></div>"""
 
 
 def recovery_table(syn: dict) -> str:

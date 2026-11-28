@@ -15,7 +15,7 @@ move the five numbers and watch the volatility smile change.
 
 - [x] The NIFTY option data and a Heston pricer written from scratch, checked against Black-76 and Monte Carlo
 - [x] Calibration on made-up surfaces: which parameters can be recovered
-- [ ] Daily NIFTY fits, free and stabilised, against SVI on held-out strikes
+- [x] Daily NIFTY fits, free and stabilised, against SVI on held-out strikes
 - [ ] Volatility forecasts: Heston against at-the-money implied vol and GARCH
 - [ ] Risk signals beyond India VIX, implied vol, skew and the volatility risk premium
 - [ ] Once-only checks on later years
@@ -63,11 +63,34 @@ second test holds κ at values from 0.1 to 12 and refits the rest, to see how mu
 - **More noise, worse κ.** At 1 vol point κ misses by 35.2%. This is why a stabilised fit, with κ and θ held
   for a month, is tested next against the free daily fit.
 
+### 3. On NIFTY the free fit beats the stabilised one, and SVI beats both
+
+<a href="docs/img/daily.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/daily.png"><img src="docs/img/daily.gif" alt="Left: the free fit's reversion speed jumps between about 1 and the cap of 20 from day to day, while the stabilised value steps monthly. Right: monthly average miss on held-out end strikes, lowest for SVI, then free Heston, then stabilised Heston" width="720"></picture></a>
+
+Heston is fitted to every NIFTY trading day of 2015-2019 two ways. The free fit sets all five numbers each
+day. The stabilised fit holds κ and θ for a month at the median of the free fits over the 21 trading days
+up to the previous month-end, and fits v0, ξ and ρ daily. Quotes are the nearest 4 expiries 7 to 182 days
+out (at least 8 quotes each), within 3 standard deviations of the forward (|ln(K/F)| ≤ 3 × at-the-money vol
+× √T): further out, thin short-dated wings dominated the fit. Both fits, and SVI fitted separately to each
+expiry, are judged on the implied-volatility-surface work's two hold-out tests ("between": every third strike
+inside the range; "wings": the two lowest and two highest strikes), on the same hidden quotes. January 2015
+has no stabilised values and is left out. The rule for choosing between free and stabilised was fixed before
+this run: the better 21-day volatility forecast in finding 4 decides.
+
+- **The free fit misses less.** On hidden quotes: 0.51 vol points against 0.76 for the stabilised fit between
+  strikes (paired t −9.25), and 1.16 against 1.37 on the wings (t −8.02), over 1,202 days.
+- **SVI misses least.** 0.24 between and 0.84 on the wings (free Heston against SVI: t 14.06 and 13.26).
+  SVI uses five numbers for each expiry; Heston uses five for the whole day.
+- **Holding κ and θ doesn't steady what matters.** The variance expected over the next 21 days moves 6.7% a
+  day (median) in the free fit and 6.8% in the stabilised one; v0 moves 10.7% and 11.2% a day.
+- **κ is often at the cap.** The free fit puts κ at the upper limit of 20 on 42% of days, and its median
+  daily change is 12.1%. Typical (median) values: v0 0.0207, θ 0.0235, ξ 1.32, ρ −0.416.
+
 ## Quick start
 
 ```bash
 uv sync
-HC_OPTIONS_DIR=/path/to/options uv run hc report pricer   # topics: pricer, synthetic
+HC_OPTIONS_DIR=/path/to/options uv run hc report pricer   # topics: pricer, synthetic, daily
 uv run python scripts/build_site.py                      # site/index.html from docs/data
 uv run pytest
 ```
@@ -85,6 +108,8 @@ runs the lab's formulas in node against Python.
   variance.
 - `src/hc/calibrate.py`: least-squares fit of one day's quotes (all five numbers, or some held) and made-up
   days with known numbers.
+- `src/hc/daily.py`: daily free and stabilised fits, quote selection, hold-out tests (cached in
+  `data/derived`, not committed); `stats.py`: Diebold–Mariano test.
 - `src/hc/reports.py`, `plots.py`, `site.py`: report numbers and charts, chart style, the lab page.
 - Conventions: choices are made on 2015-2019 and checked once on 2020-2022 and 2023 – Nov 2025; T is calendar
   days / 365.

@@ -1,5 +1,5 @@
-"""Forwards, Black-76 implied volatility and quote cleaning, copied unchanged from the
-implied-vol-surface work (src/iv/surface.py) so both repos read the same quotes the same way.
+"""Forwards, Black-76 implied volatility, quote cleaning and SVI fits, copied unchanged from the
+implied-vol-surface work (src/iv/surface.py) so both repos read and fit quotes the same way.
 
 Conventions
 - Time to expiry T is calendar days / 365, from one settlement to another.
@@ -12,7 +12,8 @@ Conventions
 
 import numpy as np
 import pandas as pd
-from scipy.special import ndtr
+from scipy.optimize import brentq, least_squares
+from scipy.special import ndtr, ndtri
 
 R = 0.065  # constant annual rate for discounting (black-scholes-pricer's choice)
 TICK = 0.05  # NSE's minimum price step: a quote at the tick carries no volatility information
@@ -163,3 +164,192 @@ def clean_quotes(day: pd.DataFrame, fwd: pd.DataFrame, r: float = R,
 
 
 # --- SVI -----------------------------------------------------------------------------------------
+
+
+def svi_w(p, k):
+    """SVI total variance at log-moneyness k; `p` is a dict or sequence (a, b, rho, m, sigma)."""
+    a, b, rho, m, s = _unpack(p)
+    x = np.asarray(k, dtype=float) - m
+    return a + b * (rho * x + np.sqrt(x * x + s * s))
+
+
+def svi_iv(p, k, T):
+    """Implied volatility from the SVI slice: sqrt(w / T)."""
+    return np.sqrt(np.maximum(svi_w(p, k), 0.0) / T)
+
+
+def _unpack(p):
+    if isinstance(p, dict):
+        return tuple(float(p[n]) for n in PARAMS)
+    return tuple(float(v) for v in p)
+
+
+def _from_slopes(x):
+    """Fitting coordinates -> raw SVI. The fit works with v = a + b sigma sqrt(1 - rho^2) (the
+    minimum total variance) and the wing slopes sL = b(1 - rho), sR = b(1 + rho), so plain box
+    bounds give b >= 0, |rho| < 1, sigma > 0, a minimum variance >= 0 and Lee's wing bound."""
+    v, sl, sr, m, s = x
+    b = (sl + sr) / 2
+    rho = (sr - sl) / (sr + sl)
+    a = v - b * s * np.sqrt(1 - rho * rho)
+    return np.array([a, b, rho, m, s])
+
+
+def _to_slopes(p):
+    a, b, rho, m, s = p
+    return np.array([a + b * s * np.sqrt(1 - rho * rho), b * (1 - rho), b * (1 + rho), m, s])
+
+
+def _quasi_explicit_starts(k, w, wt, n_best=3):
+    """Starting points from Zeliade's quasi-explicit idea: for fixed (m, sigma), SVI is linear in
+    (a, b rho sigma, b sigma) after substituting y = (k - m) / sigma, so a grid over (m, sigma)
+    with a weighted linear least-squares solve at each point finds good regions cheaply."""
+    span = max(k.max() - k.min(), 1e-3)
+    ms = np.linspace(k.min(), k.max(), 15)
+    ss = np.geomspace(max(span / 50, 1e-4), max(2 * span, 1e-3), 12)
+    cands = []
+    for m in ms:
+        for s in ss:
+            y = (k - m) / s
+            A = np.column_stack([np.ones_like(y), y, np.sqrt(y * y + 1)]) * wt[:, None]
+            coef, *_ = np.linalg.lstsq(A, w * wt, rcond=None)
+            a, d, c = coef
+            if c <= 0:
+                continue
+            b, rho = c / s, np.clip(d / c, -0.98, 0.98)
+            p = np.array([a, b, rho, m, s])
+            err = np.sum(((svi_w(p, k) - w) * wt) ** 2)
+            cands.append((err, p))
+    cands.sort(key=lambda t: t[0])
+    return [p for _, p in cands[:n_best]]
+
+
+def fit_svi(k, w, T, weights=None) -> dict:
+    """Fit an SVI slice to total variances w at log-moneyness k for maturity T.
+
+    Weighted least squares on w. Default weights are 1 / sqrt(w), which makes each residual
+    proportional to the error in implied volatility. Constraints, as box bounds in the fitting
+    coordinates of `_from_slopes`: b >= 0, |rho| < 1, sigma > 0, a + b sigma sqrt(1 - rho^2) >= 0,
+    each wing slope b(1 +- rho) at most 2 (Lee), and the vertex m inside the quoted k range (a
+    vertex beyond the quotes lets one wing run to the slope bound unseen). Several starts (the
+    best quasi-explicit grid points and a generic one) are refined with scipy's bounded
+    least_squares; the best wins.
+
+    Returns a, b, rho, m, sigma, rmse (in volatility points, i.e. percent), n and ok."""
+    k, w = np.asarray(k, dtype=float), np.asarray(w, dtype=float)
+    wt = 1 / np.sqrt(np.maximum(w, 1e-12)) if weights is None else np.asarray(weights, float)
+    wt = wt / wt.mean()
+    lo = np.array([0.0, 1e-6, 1e-6, k.min(), 1e-4])
+    hi = np.array([2 * w.max() + 1e-6, LEE, LEE, k.max(), 2.0])
+    generic = np.array([w.min(), 0.1, -0.5, k[np.argmin(w)], 0.1])
+    best = None
+    for p0 in _quasi_explicit_starts(k, w, wt) + [generic]:
+        p0 = np.array(p0, dtype=float)
+        p0[1] = max(p0[1], 1e-5)
+        p0[4] = max(p0[4], 1e-4)
+        x0 = np.clip(_to_slopes(p0), lo + 1e-9, hi - 1e-9)
+        try:
+            res = least_squares(lambda x: (svi_w(_from_slopes(x), k) - w) * wt, x0,
+                                bounds=(lo, hi), method="trf", x_scale="jac", max_nfev=2000)
+        except ValueError:
+            continue
+        if best is None or res.cost < best.cost:
+            best = res
+    if best is None:
+        return dict.fromkeys(PARAMS, float("nan")) | {"rmse": float("nan"), "n": len(k),
+                                                    "ok": False}
+    p = _from_slopes(best.x)
+    iv_fit = svi_iv(p, k, T)
+    rmse = 100 * float(np.sqrt(np.mean((iv_fit - np.sqrt(w / T)) ** 2)))
+    return dict(zip(PARAMS, map(float, p), strict=True)) | {"rmse": rmse, "n": len(k),
+                                                            "ok": bool(best.success)}
+
+
+# --- No-arbitrage checks -------------------------------------------------------------------------
+
+
+def svi_g(p, k):
+    """Gatheral's butterfly function g(k) for an SVI slice. The implied density is
+    g(k) / sqrt(2 pi w) exp(-d2^2 / 2), so g < 0 anywhere means butterfly arbitrage there.
+    g = (1 - k w' / (2w))^2 - (w'^2 / 4)(1/w + 1/4) + w'' / 2."""
+    a, b, rho, m, s = _unpack(p)
+    k = np.asarray(k, dtype=float)
+    x = k - m
+    root = np.sqrt(x * x + s * s)
+    w = a + b * (rho * x + root)
+    w1 = b * (rho + x / root)
+    w2 = b * s * s / root**3
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return (1 - k * w1 / (2 * w)) ** 2 - w1 * w1 / 4 * (1 / w + 0.25) + w2 / 2
+
+
+def butterfly_check(p, k_grid=None, tol=1e-10) -> dict:
+    """Butterfly arbitrage in one SVI slice: g(k) on `k_grid` (default 401 points on [-1, 1]).
+    Returns violated (g < -tol, or w <= 0, somewhere), min_g and amount (the area of g below 0)."""
+    k = np.linspace(-1, 1, 401) if k_grid is None else np.asarray(k_grid, dtype=float)
+    g = svi_g(p, k)
+    w = svi_w(p, k)
+    bad = (w <= 0) | ~np.isfinite(g)
+    g = np.where(bad, -np.inf, g)
+    neg = np.clip(-np.where(np.isfinite(g), g, 0.0), 0, None)
+    amount = float(np.trapezoid(neg, k)) if len(k) > 1 else float(neg.sum())
+    return {"violated": bool((g < -tol).any()), "min_g": float(g.min()), "amount": amount}
+
+
+def calendar_check(params, T, k_lo=None, k_hi=None, n: int = 41, tol=1e-10) -> pd.DataFrame:
+    """Calendar arbitrage across one day's slices: total variance must not fall as T grows at any
+    fixed k. Slices are compared in maturity order, each against the one before it, on a grid
+    over the k range both have quotes for (from `k_lo`, `k_hi`), or [-0.2, 0.2] if not given.
+
+    Returns one row per slice, in the input order: violated (it dips below the shorter slice)
+    and amount (the largest dip, in total variance). The shortest slice is never flagged."""
+    T = np.asarray(T, dtype=float)
+    order = np.argsort(T, kind="stable")
+    viol = np.zeros(len(T), dtype=bool)
+    amount = np.zeros(len(T))
+    for i, j in zip(order[:-1], order[1:], strict=True):
+        lo = -0.2 if k_lo is None else max(k_lo[i], k_lo[j])
+        hi = 0.2 if k_hi is None else min(k_hi[i], k_hi[j])
+        if hi <= lo:
+            continue
+        k = np.linspace(lo, hi, n)
+        dip = float(np.max(svi_w(params[i], k) - svi_w(params[j], k)))
+        if T[j] > T[i] and dip > tol:
+            viol[j], amount[j] = True, dip
+    return pd.DataFrame({"violated": viol, "amount": amount})
+
+
+# --- Slice summaries -----------------------------------------------------------------------------
+
+
+def atm_vol(p, T) -> float:
+    """At-the-money-forward implied volatility (k = 0)."""
+    return float(svi_iv(p, 0.0, T))
+
+
+def skew(p, T, k=0.1) -> float:
+    """Implied volatility at k = -0.1 minus at k = +0.1 (positive for a downward skew)."""
+    return float(svi_iv(p, -k, T) - svi_iv(p, k, T))
+
+
+def delta_strike(p, delta: float) -> float:
+    """Log-moneyness of the call with undiscounted Black-76 delta N(d1) = `delta` on the slice,
+    where d1 = -k / sqrt(w) + sqrt(w) / 2. A 25-delta put is the call with delta 0.75. The search
+    widens from [-2, 2] to [-20, 20] for steep wings; NaN if nothing matches."""
+    z = float(ndtri(delta))
+
+    def f(k):
+        w = max(float(svi_w(p, k)), 1e-12)
+        return -k / np.sqrt(w) + np.sqrt(w) / 2 - z
+
+    for lim in (2.0, 6.0, 20.0):
+        if f(-lim) > 0 > f(lim):
+            return float(brentq(f, -lim, lim, xtol=1e-12))
+    return float("nan")
+
+
+def risk_reversal(p, T, delta: float = 0.25) -> float:
+    """25-delta risk reversal: the call's implied volatility minus the put's (negative when puts
+    are dearer)."""
+    kc, kp = delta_strike(p, delta), delta_strike(p, 1 - delta)
+    return float(svi_iv(p, kc, T) - svi_iv(p, kp, T))
