@@ -47,7 +47,7 @@ def atm_total(day: pd.DataFrame, D: float) -> float:
     return float(np.interp(t, day["T"], day["w_atm"]))
 
 
-def garch_paths(r_pct: pd.Series, horizons=HORIZONS, years=range(2015, 2020)) -> pd.DataFrame:
+def garch_paths(r_pct: pd.Series, horizons=HORIZONS, years=range(2015, 2026)) -> pd.DataFrame:
     """Date x horizon: GJR-t (refitted each January on returns before it) forecasts of the total
     variance (decimal) of the next h returns from each close. Copied from the implied-vol-surface
     work."""

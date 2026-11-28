@@ -28,3 +28,12 @@ def test_report_pricer_runs(tmp_path, monkeypatch):
     d = json.loads((tmp_path / "pricer.json").read_text())
     assert d["days"] == 3 and d["mc_max_vol_err"] < 0.05 and out
     assert (tmp_path / "pricer.png").exists()
+
+
+def test_check_runs_once(tmp_path, monkeypatch):
+    import pytest
+
+    monkeypatch.setattr(r, "RUNS", tmp_path)
+    (tmp_path / "check.json").write_text("{}")
+    with pytest.raises(SystemExit):
+        r.report_check(tmp_path)

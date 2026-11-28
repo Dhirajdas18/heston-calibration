@@ -394,7 +394,7 @@ def features_table(end: str = PICK_END) -> pd.DataFrame:
     from hc.features import table
 
     m = market(end=end).set_index("date")
-    return table(fits(PICK_END), svi_daily(end), m["nifty"].dropna(), m["vix"])
+    return table(fits(end), svi_daily(end), m["nifty"].dropna(), m["vix"])
 
 
 def features_chart(out_dir: Path, d: pd.DataFrame) -> None:
@@ -468,5 +468,107 @@ def report_features(out_dir: Path) -> dict:
     return out
 
 
+RUNS = Path("runs")
+WINDOWS = {"2020-2022": ("2020-01-01", "2022-12-31"), "2023-2025": ("2023-01-01", "2025-11-26")}
+
+
+def _window(df: pd.DataFrame, w: str) -> pd.DataFrame:
+    a, b = WINDOWS[w]
+    return df[(df["date"] >= a) & (df["date"] <= b)]
+
+
+def report_check(out_dir: Path) -> dict:
+    """The pre-registered once-only checks (runs/preregistration.md) on 2020-2022 and 2023 – Nov
+    2025. Writes runs/check.json and refuses to run again."""
+    from hc.data import LAST_DAY
+    from hc.features import CONTROLS, HESTON, TARGETS, predict, rolling_oos
+    from hc.forecast import past_scale, qlike
+    from hc.stats import dm
+
+    path = RUNS / "check.json"
+    if path.exists():
+        raise SystemExit(f"{path} exists: the checks run once only")
+    frozen = json.loads((DATA / "features.json").read_text())
+    res, out = {"windows": {}}, {}
+
+    # 1. Rule 2a with the 2015-2019 coefficients frozen (rolling refits beside)
+    d = features_table(LAST_DAY)
+    d = d[d["end"] <= pd.Timestamp(LAST_DAY)].copy()
+    for y in TARGETS:
+        key = y.split("_")[1]
+        for model, X in (("control", CONTROLS), ("heston", CONTROLS + HESTON)):
+            b = frozen["targets"][y]["frozen"][model]
+            d[f"f_{key}_{model}"] = predict(d, X, np.array([b["const"]] + [b[x] for x in X]))
+            d[f"r_{key}_{model}"] = rolling_oos(d, y, X)
+
+    # 2. Forecasts at 21 days: scaled by the 2015-2019 factor (frozen) and past-only (beside)
+    fc = forecast_table(LAST_DAY)
+    g21 = fc[fc["h"] == 21].copy()
+    g21 = g21[g21["end"] <= pd.Timestamp(LAST_DAY)]
+    pick = g21[g21["end"] <= pd.Timestamp(PICK_END)]
+    for c in ("heston_free", "heston_stab", "atm", "garch"):
+        pc = pick.dropna(subset=[c])
+        k = pc["realised"].sum() / pc[c].sum()
+        g21[c + "_frozen"] = g21[c] * k
+        g21[c + "_rolling"] = g21[c] * past_scale(g21, c)
+
+    # 3. Daily fits: hold-out misses
+    from hc.daily import fits
+
+    fa = common(fits(LAST_DAY))
+
+    for w in WINDOWS:
+        r = {}
+        dw = _window(d, w)
+        for y in TARGETS:
+            key = y.split("_")[1]
+            e = {m: (dw[y] - dw[f"f_{key}_{m}"]) ** 2 for m in ("control", "heston")}
+            er = {m: (dw[y] - dw[f"r_{key}_{m}"]) ** 2 for m in ("control", "heston")}
+            t, p = dm(e["heston"] - e["control"], 21)
+            tr, pr = dm(er["heston"] - er["control"], 21)
+            r[y] = {"days": len(dw), "change": float(e["heston"].mean() / e["control"].mean() - 1),
+                    "t": t, "p": p, "better": bool(t < 0 and p < 0.05),
+                    "rolling_change": float(er["heston"].mean() / er["control"].mean() - 1),
+                    "rolling_t": tr, "rolling_p": pr}
+            name = "realised variance" if key == "vol" else "drawdown"
+            out[f"{w} {name}: + Heston, frozen (rolling)"] = (
+                f"{r[y]['change']:+.1%}, t {t:.2f}, p {p:.3f} ({r[y]['rolling_change']:+.1%}, "
+                f"t {tr:.2f}); {len(dw):,} days")
+        gw = _window(g21, w).dropna(subset=["hist20"] + [c + "_frozen" for c in
+                                                        ("heston_free", "heston_stab", "atm")])
+        base = qlike(gw["realised"], gw["hist20"])
+        loss = {c: qlike(gw["realised"], gw[c + "_frozen"]) for c in ("heston_free",
+                                                                      "heston_stab", "atm")}
+        r["forecast21"] = {"days": len(gw), **{c: float(v.mean() / base.mean() - 1)
+                                               for c, v in loss.items()},
+                           "free_vs_stab_t": dm(loss["heston_free"] - loss["heston_stab"], 21)[0],
+                           "free_vs_atm_t": dm(loss["heston_free"] - loss["atm"], 21)[0]}
+        f4 = r["forecast21"]
+        out[f"{w} 21-day QLIKE vs 20-day (frozen scale): Heston free / stabilised / implied"] = (
+            f"{f4['heston_free']:+.1%} / {f4['heston_stab']:+.1%} / {f4['atm']:+.1%}; free − "
+            f"stabilised t {f4['free_vs_stab_t']:.2f}, free − implied t {f4['free_vs_atm_t']:.2f}")
+        fw = _window(fa, w)
+        r["holdout"] = {sc: {"free": float(fw[f"{sc}_heston"].mean()),
+                             "stab": float(fw[f"s_{sc}_heston"].mean()),
+                             "svi": float(fw[f"{sc}_svi"].mean())} for sc in ("between", "wings")}
+        r["kappa_at_cap"] = float((fw["kappa"] > 19.9).mean())
+        hb, hw = r["holdout"]["between"], r["holdout"]["wings"]
+        out[f"{w} hold-out between / wings (vol pts): free, stabilised, SVI"] = (
+            f"{100 * hb['free']:.2f}, {100 * hb['stab']:.2f}, {100 * hb['svi']:.2f} / "
+            f"{100 * hw['free']:.2f}, {100 * hw['stab']:.2f}, {100 * hw['svi']:.2f}; κ at cap "
+            f"{100 * r['kappa_at_cap']:.0f}% ({len(fw):,} days)")
+        res["windows"][w] = r
+    both = {y: all(res["windows"][w][y]["better"] for w in WINDOWS) for y in TARGETS}
+    res["rule_2a"] = {"pick_2015_2019": frozen["pass"], "both_windows": both,
+                      "pass": bool(frozen["pass"] and any(both.values()))}
+    out["rule 2a overall (2015-2019 and both windows)"] = (
+        "pass" if res["rule_2a"]["pass"] else
+        f"fail (2015-2019 {'pass' if frozen['pass'] else 'fail'}; better in both windows: "
+        + ", ".join(f"{y} {'yes' if v else 'no'}" for y, v in both.items()) + ")")
+    RUNS.mkdir(exist_ok=True)
+    path.write_text(json.dumps(res, indent=1))
+    return out
+
+
 REPORTS = {"pricer": report_pricer, "synthetic": report_synthetic, "daily": report_daily,
-           "forecast": report_forecast, "features": report_features}
+           "forecast": report_forecast, "features": report_features, "check": report_check}
