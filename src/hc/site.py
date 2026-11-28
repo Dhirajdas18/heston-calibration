@@ -29,7 +29,28 @@ def lab_section(d: dict) -> str:
     for k, v in fill.items():
         lab = lab.replace(k, v)
     return (lab + recovery_table(d["synthetic"]) + daily_table(d["daily"])
-            + forecast_html(d["forecast"]) + features_html(d["features"]))
+            + forecast_html(d["forecast"]) + features_html(d["features"])
+            + check_html(d["check"], d["features"]))
+
+
+def check_html(c: dict, f: dict) -> str:
+    """The once-only checks with 2015-2019 coefficients frozen."""
+    rows = [f"<tr><th scope=\"row\">2015–2019 (choice period)</th>"
+            f"<td>{100 * f['targets']['y_vol']['change']:+.1f}%</td>"
+            f"<td>{100 * f['targets']['y_dd']['change']:+.1f}%</td></tr>"]
+    for w, r in c["windows"].items():
+        rows.append(f"<tr><th scope=\"row\">{w.replace('-', '–')} (checked once)</th>"
+                    f"<td>{100 * r['y_vol']['change']:+.1f}% (p {r['y_vol']['p']:.3f})</td>"
+                    f"<td>{100 * r['y_dd']['change']:+.1f}% (p {r['y_dd']['p']:.3f})</td></tr>")
+    return f"""
+<h3 id="checks">Later years, checked once</h3>
+<p class="note">How to read it: the same comparison with everything frozen at its 2015–2019 values,
+run once on later years after the rule was written down and published. Above zero means adding
+Heston’s numbers made the forecast worse.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Once-only checks">
+<table class="data"><thead><tr><th scope="col">Period</th>
+<th scope="col">Volatility error change</th><th scope="col">Drawdown error change</th></tr></thead>
+<tbody>{"".join(rows)}</tbody></table></div>"""
 
 
 def features_html(r: dict) -> str:

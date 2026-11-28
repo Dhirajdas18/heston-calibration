@@ -570,5 +570,31 @@ def report_check(out_dir: Path) -> dict:
     return out
 
 
+def report_checkview(out_dir: Path) -> dict:
+    """Chart of the once-only checks, read from runs/check.json (never reruns them)."""
+    chk = json.loads((RUNS / "check.json").read_text())
+    feat = json.loads((DATA / "features.json").read_text())
+    periods = ["2015-2019", *chk["windows"]]
+    fig, ax = plt.subplots(figsize=(10, 4.4))
+    out = {}
+    for j, (y, lab) in enumerate((("y_vol", "volatility, next 21 days"),
+                                  ("y_dd", "drawdown, next 21 days"))):
+        vals = [feat["targets"][y]["change"]]
+        vals += [chk["windows"][w][y]["change"] for w in periods[1:]]
+        x = np.arange(len(periods)) + (j - 0.5) * 0.36
+        ax.bar(x, [100 * v for v in vals], 0.33, color=plots.SERIES[j], label=lab)
+        out[f"error change with Heston, {lab}: " + " / ".join(periods)] = " / ".join(
+            f"{v:+.1%}" for v in vals)
+    ax.axhline(0, color=plots.MUTED, lw=1)
+    ax.set_xticks(np.arange(len(periods)), [p.replace("-", "–") for p in periods])
+    ax.set_ylabel("Forecast error change when Heston is added (%)")
+    ax.set_title("Above zero: Heston’s numbers make the forecast worse", loc="left")
+    ax.legend(frameon=False, loc="upper left")
+    ax.grid(axis="x", visible=False)
+    plots.save(fig, out_dir, "check")
+    return out
+
+
 REPORTS = {"pricer": report_pricer, "synthetic": report_synthetic, "daily": report_daily,
-           "forecast": report_forecast, "features": report_features, "check": report_check}
+           "forecast": report_forecast, "features": report_features, "check": report_check,
+           "checkview": report_checkview}

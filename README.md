@@ -18,7 +18,7 @@ move the five numbers and watch the volatility smile change.
 - [x] Daily NIFTY fits, free and stabilised, against SVI on held-out strikes
 - [x] Volatility forecasts: Heston against at-the-money implied vol and GARCH
 - [x] Risk signals beyond India VIX, implied vol, skew and the volatility risk premium
-- [ ] Once-only checks on later years
+- [x] Once-only checks on later years
 - [ ] What to use
 
 ## Findings
@@ -132,11 +132,30 @@ target.
 - **v0 − θ is sometimes noise.** On 20 days θ sat at its bound of 1 or κ fell below 0.1, the κ–θ trade-off
   of finding 2, and v0 − θ reached −0.99.
 
+### 6. Checked once on later years: no gain in 2020-2022, clearly worse in 2023-2025
+
+<a href="docs/img/check.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/check.png"><img src="docs/img/check.gif" alt="Bars of the change in forecast error when Heston's numbers are added: small increases in 2015-2019, about zero in 2020-2022, and increases of about 15% for volatility and 28% for drawdown in 2023-2025" width="720"></picture></a>
+
+The rule, the windows and what stays frozen were written down and pushed first
+([`runs/preregistration.md`](runs/preregistration.md)), then `hc report check` ran once on 2020-2022 and on
+2023 to 26 Nov 2025 and wrote [`runs/check.json`](runs/check.json). The regression coefficients and the
+forecast scale factors stay at their 2015-2019 values; rolling refits are reported beside and decide
+nothing. Earlier work in this series has looked at NIFTY over 2023-2025, though not at these fits.
+
+- **The rule fails, as it had to.** It needed a pass in 2015-2019 and in both windows; 2015-2019 failed.
+- **2020-2022: no difference.** With Heston the error changes by −0.6% (volatility, p 0.827) and +0.1%
+  (drawdown, p 0.953), over 745 days.
+- **2023-2025: clearly worse.** +14.9% (t 3.43, p 0.001) and +27.9% (t 3.74, p 0.000), over 694 days;
+  with monthly refits still +8.7% and +9.3%.
+- **The other results hold.** Scaled 21-day forecasts: Heston free −63.5% against implied −66.4% in
+  2023-2025 (t 1.03). Hold-out misses stay in the order SVI, free, stabilised in both windows (wings 0.71,
+  1.16, 1.26 vol points in 2023-2025), and κ sits at its cap on 76% and 87% of days.
+
 ## Quick start
 
 ```bash
 uv sync
-HC_OPTIONS_DIR=/path/to/options HC_LAKE_DIR=/path/to/lake uv run hc report pricer   # topics: pricer, synthetic, daily, forecast, features
+HC_OPTIONS_DIR=/path/to/options HC_LAKE_DIR=/path/to/lake uv run hc report pricer   # topics: pricer, synthetic, daily, forecast, features, checkview
 uv run python scripts/build_site.py                      # site/index.html from docs/data
 uv run pytest
 ```
