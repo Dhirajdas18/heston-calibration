@@ -28,7 +28,29 @@ def lab_section(d: dict) -> str:
     lab = LAB
     for k, v in fill.items():
         lab = lab.replace(k, v)
-    return lab
+    return lab + recovery_table(d["synthetic"])
+
+
+def recovery_table(syn: dict) -> str:
+    """Median error of each fitted number on made-up days, by how noisy the quotes are."""
+    rows = []
+    for noise in (0.0, 0.0025, 0.005, 0.01):
+        t = syn["table"][f"normal|{noise}"]
+        cells = "".join(f"<td>{100 * t[n]:.1f}%</td>" for n in ("v0", "kappa", "theta", "xi"))
+        rows.append(f"<tr><th scope=\"row\">{100 * noise:g}</th>{cells}<td>{t['rho']:.3f}</td>"
+                    f"<td>{100 * t['var21']:.1f}%</td></tr>")
+    return f"""
+<h3 id="recovery">Which numbers can be pinned down</h3>
+<p class="note">How to read it: made-up days with known Heston numbers (v0 2.5%, κ 2, θ 4%,
+ξ 0.6, ρ −0.7; 4 expiries × 30 strikes), noise added to the quotes, refitted 20 times. Each cell
+is the typical (median) miss. Reversion speed κ is the hardest; the variance expected over the
+next 21 days, which mixes v0, κ and θ, is the easiest.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Recovery errors">
+<table class="data">
+<thead><tr><th scope="col">Quote noise (vol points)</th><th scope="col">v0</th>
+<th scope="col">κ</th><th scope="col">θ</th><th scope="col">ξ</th><th scope="col">ρ (abs)</th>
+<th scope="col">21-day variance</th></tr></thead>
+<tbody>{"".join(rows)}</tbody></table></div>"""
 
 
 def method_section(_: dict) -> str:

@@ -109,4 +109,97 @@ def report_pricer(out_dir: Path) -> dict:
     return out
 
 
-REPORTS = {"pricer": report_pricer}
+SETS = {"calm": {"v0": 0.015, "kappa": 3.0, "theta": 0.03, "xi": 0.5, "rho": -0.6},
+        "normal": {"v0": 0.025, "kappa": 2.0, "theta": 0.04, "xi": 0.6, "rho": -0.7},
+        "stressed": {"v0": 0.08, "kappa": 4.0, "theta": 0.045, "xi": 1.0, "rho": -0.5}}
+NOISE = (0.0, 0.0025, 0.005, 0.01)  # implied-vol noise, 0 to 1 vol point
+SEEDS = 20
+HORIZON = 21 / 365  # the forecast horizon topic 4 scores
+
+
+def recovery_errors(true: dict, fits: list[dict]) -> dict:
+    """Median error per number: relative for v0, κ, θ, ξ, absolute for ρ, and relative for the
+    expected variance over the next 21 days."""
+    from hc.heston import expected_var
+
+    out = {}
+    for n in ("v0", "kappa", "theta", "xi"):
+        out[n] = float(np.median([abs(f[n] / true[n] - 1) for f in fits]))
+    out["rho"] = float(np.median([abs(f["rho"] - true["rho"]) for f in fits]))
+    ev = expected_var(true, HORIZON)
+    out["var21"] = float(np.median([abs(expected_var(f, HORIZON) / ev - 1) for f in fits]))
+    return out
+
+
+def synthetic_chart(out_dir: Path, cloud: list[dict], true: dict, prof: pd.DataFrame) -> None:
+    fig, (a, b) = plt.subplots(1, 2, figsize=(12, 4.4))
+    a.scatter([f["kappa"] for f in cloud], [100 * np.sqrt(f["theta"]) for f in cloud], s=22,
+              color=plots.SERIES[0], edgecolor=plots.SURFACE, linewidth=0.8, zorder=3)
+    a.scatter([true["kappa"]], [100 * np.sqrt(true["theta"])], s=90, marker="X",
+              color=plots.SERIES[1], zorder=4)
+    a.annotate("true values", (true["kappa"], 100 * np.sqrt(true["theta"])), xytext=(10, -16),
+               textcoords="offset points", color=plots.SERIES[1])
+    a.set_xlabel("Fitted reversion speed κ (per year)")
+    a.set_ylabel("Fitted long-run volatility √θ (%)")
+    a.set_title("Noisy copies of one day: faster κ, lower θ", loc="left")
+    b.plot(prof["kappa"], 100 * prof["rmse"], color=plots.SERIES[0], lw=2, marker="o", ms=4)
+    b.axvline(true["kappa"], color=plots.SERIES[1], lw=1, ls="--")
+    b.set_xscale("log")
+    b.set_xticks([0.1, 0.3, 1, 3, 10], ["0.1", "0.3", "1", "3", "10"])
+    b.minorticks_off()
+    b.set_xlabel("Reversion speed κ held at (per year, log scale)")
+    b.set_ylabel("Fit error, other numbers refitted (vol points)")
+    b.set_title("κ from 0.2 to 3 fits almost equally well", loc="left")
+    for ax in (a, b):
+        ax.grid(axis="x", visible=False)
+    fig.subplots_adjust(wspace=0.32)
+    plots.save(fig, out_dir, "synthetic")
+
+
+def report_synthetic(out_dir: Path) -> dict:
+    """Calibration on made-up days with known numbers: what comes back, how noise hurts, and the
+    κ–θ trade-off."""
+    from hc.calibrate import calibrate, synthetic_day
+
+    table, cloud = {}, []
+    for name, true in SETS.items():
+        for noise in NOISE:
+            fits = []
+            for seed in range(SEEDS):
+                q = synthetic_day(true, np.random.default_rng(1000 * seed + 7), noise)
+                fits.append(calibrate(q))
+            table[f"{name}|{noise}"] = recovery_errors(true, fits)
+            if name == "normal" and noise == 0.005:
+                cloud = fits
+    true = SETS["normal"]
+    kt = float(np.corrcoef([f["kappa"] for f in cloud], [f["theta"] for f in cloud])[0, 1])
+    q = synthetic_day(true, np.random.default_rng(7), 0.005)
+    free_rmse = calibrate(q)["rmse"]
+    prof = pd.DataFrame([{"kappa": k, **{x: calibrate(q, fixed={"kappa": k})[x]
+                                         for x in ("rmse", "theta")}}
+                         for k in np.geomspace(0.1, 12, 19)])
+    flat = prof[prof["rmse"] <= free_rmse + 0.0001]  # within 0.01 vol pt of the best fit
+    res = {"table": table, "kappa_theta_corr": kt, "free_rmse": free_rmse,
+           "flat_kappa": [float(flat["kappa"].min()), float(flat["kappa"].max())],
+           "profile": prof.to_dict("list")}
+    out = {}
+    for noise in NOISE:
+        t = table[f"normal|{noise}"]
+        out[f"normal day, noise {100 * noise:g} vol pts: median error v0/κ/θ/ξ (%), ρ (abs), "
+            "21-day variance (%)"] = (
+            " / ".join(f"{100 * t[n]:.1f}" for n in ("v0", "kappa", "theta", "xi"))
+            + f", {t['rho']:.3f}, {100 * t['var21']:.1f}")
+    for name in ("calm", "stressed"):
+        t = table[f"{name}|0.005"]
+        out[f"{name} day, noise 0.5: κ / θ / 21-day variance error (%)"] = (
+            f"{100 * t['kappa']:.1f} / {100 * t['theta']:.1f} / {100 * t['var21']:.1f}")
+    out["κ–θ correlation of fits (normal, 0.5 noise, 20 copies)"] = f"{kt:.2f}"
+    out["κ range fitting within 0.01 vol pts of the best (one copy)"] = (
+        f"{res['flat_kappa'][0]:.2f} to {res['flat_kappa'][1]:.2f} (true 2)")
+    synthetic_chart(out_dir, cloud, true, prof)
+    DATA.mkdir(parents=True, exist_ok=True)
+    (DATA / "synthetic.json").write_text(json.dumps(res, indent=1))
+    return out
+
+
+REPORTS = {"pricer": report_pricer, "synthetic": report_synthetic}

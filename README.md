@@ -14,7 +14,7 @@ move the five numbers and watch the volatility smile change.
 ## Features
 
 - [x] The NIFTY option data and a Heston pricer written from scratch, checked against Black-76 and Monte Carlo
-- [ ] Calibration on made-up surfaces: which parameters can be recovered
+- [x] Calibration on made-up surfaces: which parameters can be recovered
 - [ ] Daily NIFTY fits, free and stabilised, against SVI on held-out strikes
 - [ ] Volatility forecasts: Heston against at-the-money implied vol and GARCH
 - [ ] Risk signals beyond India VIX, implied vol, skew and the volatility risk premium
@@ -42,11 +42,32 @@ options, cleaned and with forwards from put–call parity, by the rules of the i
 - **Each number has a job.** ρ below zero tilts the smile down to the right, as NIFTY's is; ξ bends it; v0 and θ
   set its level now and later; κ how fast one turns into the other.
 
+### 2. The 21-day variance comes back within 0.3%; the reversion speed κ misses by 14%
+
+<a href="docs/img/synthetic.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/synthetic.png"><img src="docs/img/synthetic.gif" alt="Left: fitted reversion speed against fitted long-run volatility for 20 noisy copies of one made-up day, falling along a line through the true values. Right: fit error with reversion speed held at values from 0.1 to 12, nearly flat from 0.2 to 3 and rising above 4" width="720"></picture></a>
+
+Before fitting the market, the calibrator is tried where the answer is known. Made-up days are drawn from
+Heston with set numbers (a calm, a normal and a stressed day), at 4 expiries (7 to 91 days) × 30 strikes,
+with random noise of 0 to 1 vol point added to each quote, and refitted 20 times each. The fit minimises
+price errors divided by vega (about the error in implied vol), with bounds and three starting points. A
+second test holds κ at values from 0.1 to 12 and refits the rest, to see how much the fit cares.
+
+- **v0, ξ and ρ come back well.** On the normal day with 0.5 vol points of noise the typical misses are
+  0.7% (v0), 3.9% (ξ) and 0.017 (ρ).
+- **κ and θ trade off.** κ misses by 14.0% and θ by 5.7%; across the 20 copies their fits move in opposite
+  directions (correlation −0.83): a faster pull towards a lower level prices the same options.
+- **The fit barely tells κ values apart.** Any κ from 0.22 to 3.17 fits within 0.01 vol points of the best
+  (true value 2).
+- **What matters for forecasting is pinned down.** The variance expected over the next 21 days, which mixes
+  v0, κ and θ, misses by only 0.3%, and by 0.6% even at 1 vol point of noise.
+- **More noise, worse κ.** At 1 vol point κ misses by 35.2%. This is why a stabilised fit, with κ and θ held
+  for a month, is tested next against the free daily fit.
+
 ## Quick start
 
 ```bash
 uv sync
-HC_OPTIONS_DIR=/path/to/options uv run hc report pricer   # topics: pricer
+HC_OPTIONS_DIR=/path/to/options uv run hc report pricer   # topics: pricer, synthetic
 uv run python scripts/build_site.py                      # site/index.html from docs/data
 uv run pytest
 ```
@@ -60,7 +81,10 @@ runs the lab's formulas in node against Python.
 - `src/hc/data.py`: the options and lake readers, filtered at read time to 26 Nov 2025.
 - `src/hc/surface.py`: Black-76, implied vol, forwards and quote cleaning, copied from the implied-vol-surface
   work.
-- `src/hc/heston.py`: the Heston characteristic function, pricer, implied vols and Monte Carlo.
+- `src/hc/heston.py`: the Heston characteristic function, pricer, implied vols, Monte Carlo and expected
+  variance.
+- `src/hc/calibrate.py`: least-squares fit of one day's quotes (all five numbers, or some held) and made-up
+  days with known numbers.
 - `src/hc/reports.py`, `plots.py`, `site.py`: report numbers and charts, chart style, the lab page.
 - Conventions: choices are made on 2015-2019 and checked once on 2020-2022 and 2023 – Nov 2025; T is calendar
   days / 365.

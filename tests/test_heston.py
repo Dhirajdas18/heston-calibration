@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from hc import surface as s
 from hc.heston import implied, mc_price, price
@@ -40,3 +41,10 @@ def test_negative_rho_lifts_the_put_side():
     assert iv[0] > iv[1]
     flat = implied(100.0, K, 0.25, dict(P, rho=0.0), "call")
     assert abs(flat[0] - flat[1]) < iv[0] - iv[1]
+
+
+def test_expected_variance_limits():
+    from hc.heston import expected_var
+
+    assert expected_var(P | {"v0": 0.09}, 1e-9) == pytest.approx(0.09, rel=1e-6)
+    assert expected_var(P | {"v0": 0.09}, 1e4) == pytest.approx(P["theta"], rel=1e-3)

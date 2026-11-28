@@ -73,3 +73,9 @@ def mc_price(F, K, T, p: dict, n_paths: int = 100_000, n_steps: int = 200, seed:
     gain = F * np.exp(x)[:, None] - np.atleast_1d(K)[None, :]
     payoff = np.maximum(gain if kind == "call" else -gain, 0) * np.exp(-r * T)
     return payoff.mean(axis=0), payoff.std(axis=0, ddof=1) / np.sqrt(n_paths)
+
+
+def expected_var(p: dict, h: float) -> float:
+    """Average expected variance over the next h years: θ + (v0 − θ)(1 − e^{−κh})/(κh)."""
+    kh = p["kappa"] * h
+    return p["theta"] + (p["v0"] - p["theta"]) * (-np.expm1(-kh) / kh)
